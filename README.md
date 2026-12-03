@@ -9,7 +9,7 @@ radar-expansao/
 ├── README.md            # Visão geral do projeto
 ├── prd.md               # Documento de requisitos do produto
 ├── spec.md              # Especificação técnica
-├── agents.md            # Instruções para agentes de IA que trabalham no repositório
+├── AGENTS.md            # Instruções para agentes de IA que trabalham no repositório
 ├── prompts/             # Prompts usados pelo projeto
 ├── src/
 │   ├── ingestao/        # Coleta e carga dos dados de origem
