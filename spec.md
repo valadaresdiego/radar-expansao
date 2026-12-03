@@ -628,7 +628,7 @@ O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**:
 
 ### 6.2 Estratégia de divisão (`src/ingestao/particionador.py`)
 1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
-2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil). Quando surgir o ano 2027, MG passa de 20 mil e o particionador divide em dois grupos sozinho.
+2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil com 22 períodos). Com 23 períodos (o 6579 em 2027) MG ainda cabe: 853 × 23 = 19.619. Só com 24 períodos (20.472) passa de 20 mil e o particionador divide em dois grupos sozinho.
 3. **IPCA (7060)** não é particionado por UF: é uma localidade (Brasil) × ~82 meses, então **uma chamada por variável** (63 e 2265) com todos os meses.
 4. **Carga completa** = 1 (Localidades) + 27 × 3 tabelas municipais + 2 (IPCA) = **84 chamadas**.
 
@@ -837,7 +837,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Tipo | O que cobre | Como |
 |---|---|---|
 | Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest, função Python espelho da regex usada no SQL |
-| Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG com 23 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
+| Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG (853 municípios) com 22 e 23 períodos cabe em 1 grupo (19.619 ≤ 20.000) e com 24 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe) | pytest contra `TEST_DB_URL` |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
