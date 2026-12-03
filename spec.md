@@ -1,15 +1,833 @@
-# Especificação técnica — Radar Expansão
+# Especificação técnica — Radar de Expansão
 
-## Arquitetura
+| Item | Valor |
+|---|---|
+| Status | Rascunho v1 |
+| Última atualização | 2026-12-03 |
+| Documentos relacionados | `prd.md` (requisitos), `Contexto.md` (desafio), `AGENTS.md` (convenções) |
+| Stack | Python 3.12 · Requests · SQL (PostgreSQL/Supabase) · Streamlit · GitHub Actions |
 
-## Fontes de dados
+Este documento diz **como** o sistema é construído. O **porquê** e o **o quê** estão no `prd.md`. Toda decisão aqui deve atender a um requisito do PRD e aos mínimos obrigatórios do desafio em `Contexto.md` (ver seção 0). Em caso de conflito, o `Contexto.md` prevalece.
 
-## Ingestão
+---
 
-## Transformação
+## 0. Rastreabilidade
 
-## Aplicação (Streamlit)
+### 0.1 Requisitos do PRD → seções desta spec
+| Req. | Resumo | Onde está resolvido |
+|---|---|---|
+| R1 | Ingestão IBGE | §2.1, §2.2, §6, §7 |
+| R2 | Ingestão BCB | §2.3, §7 |
+| R3 | Silver limpa e tipada | §3.3, §4 |
+| R4 | Gold pronta para o dashboard | §3.4, §5 |
+| R5 | Ranking de potencial | §5.3 a §5.5 |
+| R6 | Termômetro de expansão | §5.6 |
+| R7 | Dashboard Streamlit | §8 |
+| R8 | Atualização automática | §7, §9.4 |
+| R9 | Observabilidade mínima | §3.5, §11 |
+| R10 | Segredos e configuração | §10 |
 
-## Variáveis de ambiente
+### 0.2 Perguntas de negócio → dado gold → tela
+| # | Pergunta (resumo) | Objeto gold | Página |
+|---|---|---|---|
+| M1 | 10 mais populosos da UF | `gold.indicadores_municipio.populacao` | Mercado da UF |
+| M2 | Quem mais cresceu em população | `gold.indicadores_municipio.cagr_pop_pct` | Mercado da UF |
+| M3 | Maior PIB per capita | `gold.indicadores_municipio.pib_per_capita` | Mercado da UF |
+| M4 | Cidades médias com PIB pc acima da média da UF | `gold.indicadores_municipio.acima_media_uf` | Mercado da UF |
+| M5 | Região com mais municípios de PIB pc alto | `gold.vw_regiao_pib_alto` | Brasil por região |
+| E1 | Selic subiu ou caiu em 12 meses | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
+| E2 | IPCA acelerando ou desacelerando | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
+| E3 | Dólar subiu | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
+| C1 | Top 10 de potencial na UF | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
+| C2 | Top 5 para abrir no próximo ano | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
+| C3 | Expandir agora ou esperar | `gold.termometro_veredito` | Termômetro |
 
-## Testes
+### 0.3 Mínimos obrigatórios do desafio (`Contexto.md`) → onde estão resolvidos
+| Etapa | Exigência | Onde está resolvido |
+|---|---|---|
+| 2 | IBGE Localidades como base das dimensões | §2.1, §3.3 (`silver.dim_*`) |
+| 2 | População estimada: agregado **6579**, variável **9324** | §2.2 |
+| 2 | PIB dos Municípios: agregado **5938**, variável **37** (mil reais) | §2.2 |
+| 2 | IPCA mensal do Brasil: agregado **7060**, variável **63** | §2.2 |
+| 2 | Selic meta: série SGS **432** | §2.3 |
+| 2 | Câmbio do dólar: série SGS **10813** | §2.3 |
+| 2 | Anos de população com lacunas; PIB com ~2 anos de atraso | §2.2 (notas), §5.2 |
+| 2 | BCB: datas obrigatórias e no máximo 10 anos por chamada | §2.3 (janelas de 5 anos) |
+| 3 | Ingestão em Python com `requests`, em lotes, com try/except | §6.2, §6.3 |
+| 3 | Bronze com JSON inteiro em `jsonb`, fonte, endpoint, parâmetros e data/hora | §3.2 |
+| 4 | Silver: JSON achatado, tipos convertidos, `-`/`...` → nulo, códigos padronizados, sem duplicados | §4 |
+| 4 | Modelo estrela: dimensões região, estado, município, calendário; fatos municipais e macro | §3.3 |
+| 5 | `gold.indicadores_municipio` (população, PIB, PIB pc, crescimento da população) | §3.4, §5.1, §5.2 |
+| 5 | `gold.ranking_expansao` (nota de cada critério e nota final) | §3.4, §5.3 a §5.5 |
+| 5 | `gold.contexto_macro` (evolução mensal de Selic, câmbio e IPCA) | §3.4, §5.7 |
+| 6 | Workflow agendado, que compara com o último período salvo e busca só o novo nas três camadas | §7, §9.4 |
+| 7 | Ranking com filtros por estado e região | §8 |
+| 7 | Indicadores de cada município (população, PIB, PIB pc) | §8 (página Municípios) |
+| 7 | Contexto macro ao longo do tempo | §8 (página Termômetro) |
+| 7 | Explicação simples de como o ranking foi calculado | §8 |
+| 7 | Deploy gratuito no Streamlit Community Cloud com link público | §9.5, ADR-6 |
+
+---
+
+## 1. Arquitetura
+
+### 1.1 Visão geral
+Arquitetura **ELT** sobre um único Postgres (Supabase), em camadas medalhão. O Python faz só duas coisas: **coletar** (Requests → bronze) e **orquestrar** (executar os scripts SQL em ordem). Toda transformação acontece em SQL dentro do banco.
+
+```mermaid
+flowchart LR
+    subgraph FONTES["APIs públicas"]
+        LOC["IBGE Localidades v1<br/>municípios, UF, região"]
+        AGR["IBGE Agregados v3<br/>6579 · 4709 · 5938 · 7060"]
+        SGS["BCB SGS<br/>432 · 10813"]
+    end
+
+    subgraph ORQ["Orquestração"]
+        GHA["GitHub Actions cron<br/>BCB: dias úteis · IBGE: segundas"]
+        PIPE["python -m src.pipeline"]
+    end
+
+    subgraph ING["src/ingestao (Python + Requests)"]
+        HTTP["http.py<br/>retry · backoff · timeout"]
+        PART["particionador.py<br/>UF × períodos ≤ limite"]
+    end
+
+    subgraph DB["Supabase Postgres"]
+        BR[("bronze.*<br/>JSONB bruto + hash")]
+        SV[("silver.*<br/>modelo estrela: dim_* e fato_*")]
+        GD[("gold.*<br/>indicadores · ranking_expansao · contexto_macro")]
+        FN[["gold.fn_ranking()"]]
+        OPS[("ops.*<br/>execuções · etapas · qualidade")]
+    end
+
+    subgraph APP["src/app (Streamlit Community Cloud)"]
+        UI["Ranking · Mercado da UF · Municípios<br/>Brasil por região · Termômetro · Status"]
+    end
+
+    GHA --> PIPE --> HTTP
+    PART --> HTTP
+    LOC & AGR & SGS --> HTTP
+    HTTP -->|"INSERT ... ON CONFLICT DO NOTHING"| BR
+    BR -->|"SQL 10_silver<br/>achata JSON, limpa, upsert"| SV
+    SV -->|"SQL 20_gold<br/>indicadores, percentis, sinais"| GD
+    SV --> FN
+    GD --> UI
+    FN -->|"filtro fora do padrão"| UI
+    OPS --> UI
+    PIPE -.->|"log de cada etapa"| OPS
+```
+
+### 1.2 Uma execução do pipeline
+```mermaid
+sequenceDiagram
+    autonumber
+    participant GHA as GitHub Actions
+    participant P as src.pipeline
+    participant API as IBGE / BCB
+    participant DB as Supabase
+
+    GHA->>P: cron ou workflow_dispatch (--fonte, --full)
+    P->>DB: INSERT ops.execucao (status = 'rodando')
+    P->>DB: lê watermarks (max(data), anos carregados)
+    loop cada partição planejada
+        P->>API: GET (com retry e backoff)
+        API-->>P: JSON
+        P->>DB: INSERT bronze (ON CONFLICT DO NOTHING)
+    end
+    P->>DB: executa sql/10_silver/*.sql (upsert)
+    P->>DB: executa sql/90_qualidade/silver_*.sql
+    P->>DB: BEGIN · sql/20_gold/*.sql · checagens gold · COMMIT (ou ROLLBACK)
+    P->>DB: UPDATE ops.execucao (status, fim, linhas)
+```
+
+### 1.3 Princípios
+- **Bronze é imutável e append-only.** Nunca se apaga ou altera uma resposta bruta.
+- **Idempotência em todas as camadas.** Rodar duas vezes com os mesmos dados produz o mesmo estado (bronze deduplica por hash, silver faz upsert, gold é reconstruída).
+- **Uma única fonte da regra de negócio.** O ranking existe só em `gold.fn_ranking()`. A tabela `gold.ranking_expansao` e o dashboard usam essa função.
+- **Gold é atômica.** É reconstruída dentro de uma transação. O dashboard nunca lê um estado parcial.
+
+---
+
+## 2. Fontes de dados: endpoints e parâmetros
+
+Todos os IDs abaixo foram **confirmados em 2026-12-03** chamando os endpoints de metadados e de períodos.
+
+### 2.1 IBGE Localidades (cadastro de municípios)
+| Item | Valor |
+|---|---|
+| Endpoint | `GET https://servicodados.ibge.gov.br/api/v1/localidades/municipios?view=nivelado` |
+| Campos usados | `municipio-id`, `municipio-nome`, `UF-id`, `UF-sigla`, `UF-nome`, `regiao-id`, `regiao-sigla`, `regiao-nome`, `mesorregiao-id` (só para o fallback do §6) |
+| Volume | 5.571 municípios numa única chamada (~1 MB) |
+| Periodicidade | Semanal (junto com o workflow do IBGE), carga completa |
+
+> O número de municípios **não é fixado no código**. A referência é o que esta API retorna. Hoje são **5.571**: o município **5101837 — Boa Esperança do Norte (MT)** foi instalado depois do Censo 2022 e não tem Censo nem PIB (ver §5.3).
+
+### 2.2 IBGE Agregados v3 (população, PIB e IPCA)
+Base: `https://servicodados.ibge.gov.br/api/v3/agregados`
+
+| Endpoint | Uso |
+|---|---|
+| `GET /{agregado}/periodos/{p1\|p2\|...}/variaveis/{variavel}?localidades=N6[N3[{uf_id}]]` | Dados de todos os municípios de uma UF |
+| `GET /7060/periodos/{p1\|p2\|...}/variaveis/{variavel}?localidades=N1[all]&classificacao=315[7169]` | IPCA do Brasil, índice geral |
+| `GET /{agregado}/periodos` | Descobrir períodos novos (carga incremental) |
+| `GET /{agregado}/metadados` | Conferir IDs e unidade antes de cada carga completa |
+
+| Uso | Agregado | Variável | Unidade | Nível | Períodos disponíveis (2026-12-03) |
+|---|---|---|---|---|---|
+| População estimada | **6579** | **9324** | Pessoas | Município (N6) | 2001–2006, 2008, 2009, 2011–2021, **2024, 2025, 2026** |
+| População do Censo 2022 | **4709** | **93** | Pessoas | Município (N6) | 2022 |
+| PIB municipal a preços correntes | **5938** | **37** | Mil reais | Município (N6) | 2002–**2023** |
+| IPCA, variação mensal | **7060** | **63** | % | Brasil (N1) | **2020-01** a **2026-10** (mensal) |
+| IPCA, variação acumulada em 12 meses | **7060** | **2265** | % | Brasil (N1) | 2020-01 a 2026-10 (mensal) |
+
+Notas:
+- **6579 não tem 2007, 2010, 2022 nem 2023.** 2007 e 2010 foram anos de Contagem e Censo. 2022 vem do 4709 e 2023 é interpolado (§5.2).
+- **4709** foi escolhido em vez do 9514 porque não exige fixar classificações (sexo, idade, forma de declaração) em "Total". Mesma variável 93.
+- **PIB atrasado em relação à população.** O último PIB (2023) é três anos anterior à última estimativa de população (2026). Cada indicador guarda o próprio ano de referência (§3.4) e o PIB per capita usa a população do mesmo ano do PIB (§5.2), nunca a mais recente.
+- **7060** é a tabela do IPCA com a estrutura de pesos de 2020 e começa em janeiro/2020. Os períodos vêm no formato `AAAAMM`. A classificação 315 tem 457 categorias (grupos, itens, subitens). O filtro `315[7169]` (índice geral) é fixado na URL para não depender do comportamento padrão da API. O IBGE divulga o IPCA por volta do dia 10 do mês seguinte.
+- A variável **2265** (acumulado em 12 meses) é um acréscimo permitido pelo desafio. Ela alimenta o termômetro (§5.6) sem precisar recalcular o acumulado a partir da variação mensal.
+- Carga completa busca **todos os períodos** das quatro tabelas. O score usa só os anos recentes, mas a série completa alimenta a ficha do município (R14, P1) e custa pouco.
+
+Formato da resposta (achatado no §4):
+```json
+[{"id":"9324","variavel":"População residente estimada","unidade":"Pessoas",
+  "resultados":[{"classificacoes":[],
+    "series":[{"localidade":{"id":"3100104","nivel":{"id":"N6"},"nome":"Abadia dos Dourados - MG"},
+               "serie":{"2024":"6365","2025":"6345","2026":"6326"}}]}]}]
+```
+
+### 2.3 BCB SGS (cenário econômico)
+| Item | Valor |
+|---|---|
+| Endpoint | `GET https://api.bcb.gov.br/dados/serie/bcdata.sgs.{codigo}/dados?formato=json&dataInicial=dd/MM/aaaa&dataFinal=dd/MM/aaaa` |
+| Resposta | `[{"data":"03/12/2026","valor":"13.75"}, ...]` (data `dd/MM/aaaa`, valor string com ponto decimal) |
+| Restrição | Séries diárias: **janela máxima de 10 anos** por chamada, e `dataInicial` é obrigatória. Fora disso a API responde **HTTP 406** (confirmado em 2026-12-03 para a 10813 sem datas). O coletor usa janelas de no máximo 5 anos. |
+
+| Código | Série | Periodicidade | Unidade | Histórico carregado | Uso |
+|---|---|---|---|---|---|
+| **432** | Selic meta | Diária | % a.a. | desde 2019-01-01 | E1, termômetro |
+| **10813** | Taxa de câmbio livre, dólar americano (compra) | Diária (dias úteis) | R$/US$ | desde 2019-01-01 | E3, termômetro |
+
+O IPCA **não** vem do BCB: a fonte obrigatória é o IBGE (agregado 7060, §2.2). Assim, cada indicador tem uma única fonte, sem duas séries de IPCA para conciliar. As duas séries superam os 36 meses exigidos no R2.
+
+---
+
+## 3. Modelo de dados
+
+Quatro schemas: `bronze`, `silver`, `gold`, `ops`. Nenhum deles é exposto na API REST (PostgREST) do Supabase. O acesso é só por conexão Postgres (§10).
+
+```mermaid
+erDiagram
+    SILVER_DIM_REGIAO ||--o{ SILVER_DIM_UF : "agrupa"
+    SILVER_DIM_UF ||--o{ SILVER_DIM_MUNICIPIO : "agrupa"
+    SILVER_DIM_MUNICIPIO ||--o{ SILVER_FATO_INDICADOR_MUNICIPAL : "tem"
+    SILVER_DIM_INDICADOR ||--o{ SILVER_FATO_INDICADOR_MUNICIPAL : "descreve"
+    SILVER_DIM_CALENDARIO ||--o{ SILVER_FATO_INDICADOR_MUNICIPAL : "data de referência"
+    SILVER_DIM_INDICADOR ||--o{ SILVER_FATO_INDICADOR_MACRO : "descreve"
+    SILVER_DIM_CALENDARIO ||--o{ SILVER_FATO_INDICADOR_MACRO : "data"
+    SILVER_DIM_MUNICIPIO ||--|| GOLD_INDICADORES_MUNICIPIO : "resume"
+    GOLD_INDICADORES_MUNICIPIO ||--o{ GOLD_RANKING_EXPANSAO : "ranqueado em"
+    GOLD_PESOS_RANKING ||--o{ GOLD_RANKING_EXPANSAO : "pondera"
+    SILVER_FATO_INDICADOR_MACRO ||--o{ GOLD_CONTEXTO_MACRO : "agrega por mês"
+    GOLD_TERMOMETRO_SINAL }o--|| GOLD_TERMOMETRO_VEREDITO : "compõe"
+    OPS_EXECUCAO ||--o{ OPS_EXECUCAO_ETAPA : "registra"
+    OPS_EXECUCAO ||--o{ OPS_CHECAGEM_QUALIDADE : "valida"
+    OPS_EXECUCAO ||--o{ BRONZE_IBGE_AGREGADOS : "coleta"
+    OPS_EXECUCAO ||--o{ BRONZE_BCB_SGS : "coleta"
+```
+
+### 3.1 Convenções
+- Nomes em português, `snake_case`, sem acento.
+- `municipio_id` é sempre `char(7)` (código IBGE de 7 dígitos), inclusive em gold.
+- Datas em `date`, instantes em `timestamptz` (UTC).
+- Valores monetários em `numeric`, nunca `float`.
+- Toda tabela tem chave primária. Toda DDL é idempotente (`CREATE ... IF NOT EXISTS`, `CREATE OR REPLACE`).
+
+### 3.2 Bronze (resposta bruta)
+Append-only. A resposta é gravada **exatamente como veio**, sem nenhuma transformação. A unicidade inclui `payload_hash` (SHA-256 do corpo da resposta): se a mesma partição retornar o mesmo conteúdo, o `INSERT ... ON CONFLICT DO NOTHING` não cria linha nova. Se o IBGE revisar um número, o hash muda e a nova versão é guardada ao lado da antiga.
+
+As três tabelas têm as colunas exigidas pelo desafio (Etapa 3):
+
+| Coluna comum | Tipo | Nota |
+|---|---|---|
+| id | bigserial PK | |
+| execucao_id | uuid FK → ops.execucao | |
+| fonte | text | `CHECK (fonte IN ('IBGE','BCB'))` |
+| endpoint | text | caminho sem query string, ex.: `/api/v3/agregados/6579/periodos/2024\|2025\|2026/variaveis/9324` |
+| parametros | jsonb | query string como objeto, ex.: `{"localidades":"N6[N3[31]]"}` ou `{"formato":"json","dataInicial":"01/01/2024","dataFinal":"03/12/2026"}` |
+| url | text | URL completa chamada (reproduz a requisição) |
+| coletado_em | timestamptz | data e hora da ingestão, default `now()` |
+| http_status | smallint | |
+| payload | jsonb | resposta inteira |
+| payload_hash | text | SHA-256 do corpo |
+
+Colunas de partição e unicidade de cada tabela:
+
+| Tabela | Colunas próprias | Unicidade |
+|---|---|---|
+| **`bronze.ibge_localidades`** | — | `UNIQUE(payload_hash)` |
+| **`bronze.ibge_agregados`** | `agregado int` (6579, 4709, 5938, 7060) · `variavel int` (9324, 93, 37, 63, 2265) · `localidades text` (`N6[N3[31]]`, `N6[N7[3101]]` no fallback do §6, `N1[all]` no IPCA) · `uf_id smallint NULL` (NULL no IPCA) · `mesorregiao_id int NULL` (só no fallback) · `periodos text` (ex.: `2024\|2025\|2026` ou `202609\|202610`) | `UNIQUE(agregado, variavel, localidades, periodos, payload_hash)` |
+| **`bronze.bcb_sgs`** | `serie_codigo int` (432, 10813) · `data_inicial date` · `data_final date` | `UNIQUE(serie_codigo, data_inicial, data_final, payload_hash)` |
+
+### 3.3 Silver (modelo estrela, limpa e tipada)
+A silver segue o modelo estrela pedido no desafio (Etapa 4): **dimensões** de região, estado, município e calendário (mais um catálogo de indicadores) e **dois fatos**: indicadores municipais e indicadores macroeconômicos.
+
+```mermaid
+erDiagram
+    DIM_REGIAO ||--o{ DIM_UF : ""
+    DIM_UF ||--o{ DIM_MUNICIPIO : ""
+    DIM_MUNICIPIO ||--o{ FATO_INDICADOR_MUNICIPAL : ""
+    DIM_CALENDARIO ||--o{ FATO_INDICADOR_MUNICIPAL : ""
+    DIM_INDICADOR ||--o{ FATO_INDICADOR_MUNICIPAL : ""
+    DIM_CALENDARIO ||--o{ FATO_INDICADOR_MACRO : ""
+    DIM_INDICADOR ||--o{ FATO_INDICADOR_MACRO : ""
+```
+
+#### Dimensões
+**`silver.dim_regiao`** — 5 linhas, vindas da API Localidades
+| Coluna | Tipo | Nota |
+|---|---|---|
+| regiao_id | smallint PK | 1 a 5 (1º dígito do código do município) |
+| sigla | varchar(2) | `N`, `NE`, `SE`, `S`, `CO` |
+| nome | text | |
+
+**`silver.dim_uf`** — 27 linhas
+| Coluna | Tipo | Nota |
+|---|---|---|
+| uf_id | smallint PK | 2 primeiros dígitos do código do município |
+| sigla | char(2) UNIQUE | |
+| nome | text | |
+| regiao_id | smallint FK → dim_regiao | |
+
+**`silver.dim_municipio`** — uma linha por município
+| Coluna | Tipo | Nota |
+|---|---|---|
+| municipio_id | char(7) PK | código IBGE de 7 dígitos |
+| nome | text | |
+| uf_id | smallint FK → dim_uf | |
+| mesorregiao_id | int | usado no fallback do §6 |
+| atualizado_em | timestamptz | |
+
+**`silver.dim_calendario`** — uma linha por dia, gerada em SQL (`generate_series`) de 2001-01-01 até 31/12 do ano seguinte ao atual
+| Coluna | Tipo | Nota |
+|---|---|---|
+| data | date PK | |
+| ano | smallint | |
+| trimestre | smallint | |
+| mes | smallint | |
+| nome_mes | text | `janeiro` … `dezembro` |
+| inicio_mes | date | dia 1 do mês (chave de agregação mensal) |
+| dia_semana | smallint | ISO, 1 = segunda |
+| dia_util | boolean | segunda a sexta (feriados não são considerados) |
+
+**`silver.dim_indicador`** — seed fixo, um registro por indicador
+| Coluna | Tipo | Nota |
+|---|---|---|
+| indicador | text PK | ver tabela abaixo |
+| nome | text | |
+| unidade | text | |
+| periodicidade | text | `anual` / `mensal` / `diaria` |
+| escopo | text | `municipal` / `macro` |
+| fonte | text | `IBGE` / `BCB` |
+| agregado, variavel | int NULL | origem no IBGE |
+| serie_sgs | int NULL | origem no BCB |
+| data_inicio_carga | date NULL | início do histórico na carga completa |
+
+| indicador | escopo | Origem |
+|---|---|---|
+| `populacao_estimada` | municipal | IBGE 6579 / 9324 |
+| `populacao_censo` | municipal | IBGE 4709 / 93 |
+| `pib` | municipal | IBGE 5938 / 37 (mil reais) |
+| `ipca_mensal` | macro | IBGE 7060 / 63 |
+| `ipca_12m` | macro | IBGE 7060 / 2265 |
+| `selic_meta` | macro | BCB 432 |
+| `dolar` | macro | BCB 10813 |
+
+#### Fatos
+**`silver.fato_indicador_municipal`** — uma linha por município, ano e indicador
+| Coluna | Tipo | Nota |
+|---|---|---|
+| municipio_id | char(7) FK → dim_municipio | |
+| ano | smallint | |
+| indicador | text FK → dim_indicador | `populacao_estimada`, `populacao_censo`, `pib` |
+| valor | numeric(18,2) NULL | NULL quando a fonte traz `-`, `...` etc. |
+| data_referencia | date FK → dim_calendario | `GENERATED ALWAYS AS (make_date(ano, 1, 1)) STORED` |
+| atualizado_em | timestamptz | |
+| | | `PRIMARY KEY (municipio_id, ano, indicador)` |
+
+**`silver.fato_indicador_macro`** — uma linha por indicador e data
+| Coluna | Tipo | Nota |
+|---|---|---|
+| indicador | text FK → dim_indicador | `selic_meta`, `dolar`, `ipca_mensal`, `ipca_12m` |
+| data | date FK → dim_calendario | indicadores mensais usam o dia 1 |
+| valor | numeric(18,6) NULL | |
+| atualizado_em | timestamptz | |
+| | | `PRIMARY KEY (indicador, data)` |
+
+### 3.4 Gold (pronta para o dashboard)
+**`gold.indicadores_municipio`** — uma linha por município (inclusive os sem dados)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| municipio_id | char(7) PK | |
+| nome, uf_sigla, regiao_sigla, regiao_nome | text | desnormalizados das dimensões |
+| populacao | integer | estimativa mais recente |
+| ano_populacao | smallint | |
+| cagr_pop_pct | numeric(8,4) | crescimento da população, §5.2 |
+| janela_pop | text | ex.: `Censo 2022 → 2026` |
+| pib_mil_reais | numeric(18,2) | PIB do último ano disponível |
+| pib_per_capita | numeric(14,2) | R$ do último ano de PIB |
+| ano_pib | smallint | ano de `pib_mil_reais` e `pib_per_capita` |
+| cresc_real_pib_pc_pct | numeric(8,4) | §5.2 |
+| janela_pib | text | ex.: `2020 → 2023` |
+| pib_pc_uf | numeric(14,2) | média ponderada da UF |
+| acima_media_uf | boolean | |
+| pib_pc_alto | boolean | ≥ P75 nacional |
+| dados_suficientes | boolean | os 4 indicadores não nulos |
+| motivo_exclusao | text NULL | ex.: `sem Censo 2022; sem PIB 2023` |
+| fonte_populacao | text | ex.: `IBGE, tabela 6579, estimativa 2026` |
+| fonte_pib | text | ex.: `IBGE, tabela 5938, PIB 2023` |
+| atualizado_em | timestamptz | |
+
+**`gold.pesos_ranking`** — pesos por vertical (prepara P2 multivertical e R11)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| vertical | text | |
+| criterio | text | `populacao`, `pib_per_capita`, `crescimento_pop`, `dinamismo` |
+| peso | numeric(5,4) | soma = 1 por vertical (checagem §11) |
+| | | `PRIMARY KEY (vertical, criterio)` |
+
+Seed: `academia` → 0,30 / 0,30 / 0,25 / 0,15.
+
+**`gold.fn_ranking(p_uf text DEFAULT NULL, p_regiao text DEFAULT NULL, p_pop_min int DEFAULT 100000, p_pop_max int DEFAULT 500000, p_vertical text DEFAULT 'academia')`**
+Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_regiao` a sigla da região (`N`, `NE`, `SE`, `S`, `CO`). Os dois nulos significam Brasil. São dois parâmetros, e não um só, porque `SE` é ao mesmo tempo a sigla de Sergipe e a do Sudeste.
+
+**`gold.ranking_expansao`** — o ranking do cliente (nome exigido pelo desafio). Materialização de `fn_ranking` com a faixa padrão para 33 recortes: Brasil, 5 regiões e 27 UFs
+| Coluna | Tipo | Nota |
+|---|---|---|
+| recorte_tipo | text | `brasil` / `regiao` / `uf` |
+| recorte | text | `BR`, sigla da região ou sigla da UF |
+| municipio_id | char(7) | |
+| nome, uf_sigla, regiao_sigla | text | para o dashboard não precisar de join |
+| pctl_populacao, pctl_pib_pc, pctl_cresc_pop, pctl_dinamismo | numeric(6,2) | **nota de cada critério** (0–100) |
+| contrib_populacao, contrib_pib_pc, contrib_cresc_pop, contrib_dinamismo | numeric(6,2) | nota × peso |
+| score | numeric(6,2) | **nota final** (0–100) |
+| posicao | integer | |
+| | | `PRIMARY KEY (recorte_tipo, recorte, municipio_id)` |
+
+**`gold.vw_regiao_pib_alto`** (view, M5): `regiao_nome`, `municipios`, `municipios_pib_pc_alto`, `pct_pib_pc_alto`.
+
+**`gold.contexto_macro`** — uma linha por mês, com a evolução de Selic, câmbio e IPCA (nome exigido pelo desafio; base dos gráficos de 24 meses)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| mes | date PK | dia 1 (`dim_calendario.inicio_mes`) |
+| selic_meta | numeric | último valor do mês |
+| dolar_fim_mes | numeric | último dia útil do mês (série 10813) |
+| dolar_media | numeric | média do mês |
+| ipca_mensal | numeric | IBGE 7060/63 |
+| ipca_12m | numeric | IBGE 7060/2265 |
+
+**`gold.termometro_sinal`** — um registro por indicador
+| Coluna | Tipo |
+|---|---|
+| indicador | text PK (`selic`, `ipca_12m`, `dolar`) |
+| data_referencia | date |
+| valor_atual | numeric |
+| data_base | date |
+| valor_base | numeric |
+| variacao | numeric |
+| unidade_variacao | text (`p.p.` ou `%`) |
+| sinal | text (`favoravel` / `neutro` / `desfavoravel`) |
+| regra | text (texto exibido na tela) |
+
+**`gold.termometro_veredito`** — uma linha
+| Coluna | Tipo |
+|---|---|
+| data_referencia | date PK |
+| favoraveis | smallint |
+| desfavoraveis | smallint |
+| veredito | text (`Expandir agora` / `Expandir com cautela` / `Esperar`) |
+| calculado_em | timestamptz |
+
+### 3.5 Ops (observabilidade)
+**`ops.execucao`**
+| Coluna | Tipo | Nota |
+|---|---|---|
+| execucao_id | uuid PK | `gen_random_uuid()` |
+| iniciado_em, finalizado_em | timestamptz | |
+| gatilho | text | `agenda` / `manual` |
+| escopo | text | `bcb` / `ibge` / `todas` |
+| modo | text | `incremental` / `full` |
+| status | text | `rodando` / `sucesso` / `parcial` / `falha` |
+| erro | text NULL | |
+
+**`ops.execucao_etapa`**: `execucao_id`, `camada` (`bronze`/`silver`/`gold`), `tabela`, `linhas_inseridas`, `linhas_atualizadas`, `nulos jsonb` (ex.: `{"populacao": 1}`), `duracao_ms`.
+
+**`ops.checagem_qualidade`**: `execucao_id`, `checagem`, `bloqueante boolean`, `passou boolean`, `detalhe text`.
+
+---
+
+## 4. Regras de transformação: bronze → silver
+
+Arquivos em `src/transformacao/sql/10_silver/`, executados em ordem alfabética.
+
+Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `dim_uf`, `dim_municipio`) e depois fatos, para as FKs sempre encontrarem a dimensão.
+
+1. **Versão mais recente por partição.** De cada tabela bronze, usar só a resposta mais nova por chave de partição:
+   `SELECT DISTINCT ON (agregado, variavel, localidades, periodos) ... ORDER BY ..., coletado_em DESC`.
+2. **Dimensões geográficas.** A resposta da API Localidades (`view=nivelado`) alimenta `dim_regiao` (`regiao-id`, `regiao-sigla`, `regiao-nome`), `dim_uf` e `dim_municipio`, com `SELECT DISTINCT` em cada nível.
+3. **Achatar o JSON do IBGE.** Cada linha vira uma combinação de localidade + período + valor:
+   ```sql
+   FROM b,
+        jsonb_array_elements(b.payload)              AS v,
+        jsonb_array_elements(v -> 'resultados')      AS r,
+        jsonb_array_elements(r -> 'series')          AS s,
+        jsonb_each_text(s -> 'serie')                AS kv(periodo, valor_txt)
+   -- localidade = s -> 'localidade' ->> 'id', periodo = kv.periodo
+   ```
+   - Agregados municipais (6579, 4709, 5938): `ano = periodo::smallint` → `fato_indicador_municipal`.
+   - IPCA (7060): `data = to_date(periodo, 'YYYYMM')` (dia 1 do mês) → `fato_indicador_macro`. A localidade é `1` (Brasil) e não vira chave.
+4. **Limpar valores.** Qualquer texto que não case com `^-?\d+(\.\d+)?$` vira **NULL, nunca zero**. Isso cobre os símbolos do IBGE: `-`, `..`, `...`, `X` e vazio. No IBGE, `-` significa "zero absoluto", mas população ou PIB municipal iguais a zero não existem, então NULL é o tratamento correto para estes indicadores. Caso real hoje: Boa Esperança do Norte (MT) vem com `"2024": "..."` na tabela 6579. O IPCA pode ser negativo (ex.: `-0.32` em 2026-08); a regex aceita o sinal.
+5. **Códigos padronizados.** Município: `lpad(id, 7, '0')::char(7)`. UF e região: `smallint` com os mesmos IDs do IBGE em todas as tabelas. Linhas cujo município não existe em `dim_municipio` são descartadas, contadas e registradas em `ops.execucao_etapa` (não quebram a FK).
+6. **Indicador de cada linha.** (agregado, variável) → `indicador` pelo seed de `dim_indicador`: 6579/9324 → `populacao_estimada`; 4709/93 → `populacao_censo`; 5938/37 → `pib`; 7060/63 → `ipca_mensal`; 7060/2265 → `ipca_12m`.
+7. **BCB.** `to_date(data, 'DD/MM/YYYY')`; `valor` passa pela mesma regra do item 4 e vira `numeric`. Série 432 → `selic_meta`; 10813 → `dolar`.
+8. **Remover duplicados.** As janelas do BCB se sobrepõem (§7) e a mesma partição do IBGE pode ter várias versões na bronze. Antes do upsert, `DISTINCT ON` pela chave do fato, ficando com a resposta mais recente. A PK impede duplicado residual.
+9. **Upsert sem ruído.**
+   ```sql
+   INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor) VALUES (...)
+   ON CONFLICT (municipio_id, ano, indicador) DO UPDATE
+     SET valor = EXCLUDED.valor, atualizado_em = now()
+   WHERE silver.fato_indicador_municipal.valor IS DISTINCT FROM EXCLUDED.valor;
+   ```
+   Assim, `linhas_atualizadas` conta só mudanças reais (revisões da fonte).
+10. **Contagem de nulos.** Ao final de cada tabela, gravar em `ops.execucao_etapa.nulos` a quantidade de nulos por indicador (R3).
+
+---
+
+## 5. Regras de transformação: silver → gold
+
+Arquivos em `src/transformacao/sql/20_gold/`, todos na **mesma transação** (`TRUNCATE` + `INSERT`).
+
+### 5.1 População
+- `populacao` = valor de `indicador = 'populacao_estimada'` no **maior ano disponível** (hoje 2026).
+- `pib_mil_reais` = valor de `indicador = 'pib'` no **maior ano disponível** (hoje 2023), com `ano_pib` = esse ano.
+- `ano_populacao` = esse ano.
+
+### 5.2 Indicadores derivados
+| Indicador | Fórmula | Hoje |
+|---|---|---|
+| **Crescimento populacional** (`cagr_pop_pct`) | `((pop_ult / pop_censo2022)^(1/(ano_ult − 2022)) − 1) × 100` | Censo 2022 → estimativa 2026 (4 anos) |
+| **População do ano N** (denominador do PIB pc) | estimativa de N se existir; 2022 = Censo; 2023 = interpolação geométrica `censo2022 × (est2024/censo2022)^(1/2)`; anos ≤ 2021 = estimativa da tabela 6579 | |
+| **PIB per capita** (`pib_per_capita`) | `pib_mil_reais × 1000 / pop(N)`, com N = último ano de PIB | 2023 |
+| **Índice de preços anual** `I(a)` | número-índice mensal acumulado de `ipca_mensal` (IBGE 7060/63) desde 2020-01 (`Π(1 + v/100)`), médio no ano `a` | |
+| **Dinamismo** (`cresc_real_pib_pc_pct`) | `((pc(N) / (pc(N−3) × I(N)/I(N−3)))^(1/3) − 1) × 100` | 2020 → 2023 |
+| **Média da UF** (`pib_pc_uf`) | `Σ PIB da UF / Σ população da UF` no ano N (ponderada, é o PIB per capita real da UF) | |
+| `acima_media_uf` | `pib_per_capita > pib_pc_uf` | |
+| `pib_pc_alto` | `pib_per_capita ≥ P75 nacional` (`percentile_cont(0.75)`) | |
+
+O IPCA da tabela 7060 começa em 2020-01, então o deflator cobre `N − 3 ≥ 2020`. Hoje N = 2023 e N − 3 = 2020. Como N só cresce, a cobertura não piora. Se faltar algum mês do ano `a`, `I(a)` fica NULL e o dinamismo também, sem usar média parcial.
+
+Por que a janela da população é Censo 2022 → última estimativa: as estimativas de 2024 em diante partem do Censo 2022; as anteriores partiam de projeções do Censo 2010 e superestimaram muitas cidades. Misturar as duas bases distorce a taxa. Ver ADR-4 (§13).
+
+### 5.3 Elegibilidade
+Um município entra no ranking só se, nesta ordem:
+1. pertence ao recorte (`p_uf IS NULL OR uf_sigla = p_uf`) e (`p_regiao IS NULL OR regiao_sigla = p_regiao`);
+2. `populacao BETWEEN p_pop_min AND p_pop_max`;
+3. `dados_suficientes = true` (os quatro indicadores não nulos).
+
+Quem falha no item 3 aparece na lista "sem dados suficientes" com `motivo_exclusao`, nunca com nota zero. Exemplo real: 5101837 (sem Censo 2022 e sem PIB).
+
+### 5.4 Score
+Dentro do conjunto elegível:
+- `pctl_x = percent_rank() OVER (ORDER BY x) × 100` para cada indicador. Com um único elegível, percentil = 100.
+- `contrib_x = peso_x × pctl_x` (pesos de `gold.pesos_ranking`).
+- `score = Σ contrib_x` (0 a 100).
+
+### 5.5 Posição
+`row_number() OVER (ORDER BY score DESC, populacao DESC, municipio_id)`. O desempate fixo garante que a mesma entrada produza sempre a mesma ordem (R5).
+
+`gold.ranking_expansao` = `fn_ranking()` (Brasil) ∪ `fn_ranking(p_regiao => r)` para as 5 regiões ∪ `fn_ranking(p_uf => uf)` para as 27 UFs, com a faixa 100–500 mil.
+
+### 5.6 Termômetro
+Base: `silver.fato_indicador_macro`. "Valor base" = último valor com `data ≤ data_atual − intervalo`.
+
+| Indicador | Origem | Comparação | Favorável | Desfavorável | Neutro |
+|---|---|---|---|---|---|
+| `selic` | BCB 432 | atual − 12 meses antes (p.p.) | ≤ −0,50 | ≥ +0,50 | entre os dois |
+| `ipca_12m` | IBGE 7060/2265 | atual − 3 meses antes (p.p.) | ≤ −0,10 | ≥ +0,10 | entre os dois |
+| `dolar` | BCB 10813 | (atual / 12 meses antes − 1) × 100 | ≤ −5% | ≥ +10% | entre os dois |
+
+A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o sinal. Calibrar com o histórico (§14).
+
+**Veredito** (PRD §8): ≥ 2 favoráveis e 0 desfavoráveis → `Expandir agora`; ≥ 2 desfavoráveis → `Esperar`; demais → `Expandir com cautela`.
+
+### 5.7 Contexto macro mensal
+`gold.contexto_macro` agrega `silver.fato_indicador_macro` por `dim_calendario.inicio_mes`: Selic = último valor do mês, dólar = último dia útil e média do mês, IPCA mensal e 12 meses = valor do mês. Mantém todo o histórico carregado (desde 2019 para Selic e dólar, desde 2020 para IPCA); o dashboard mostra os últimos 24 meses. O mês corrente aparece com o IPCA nulo até o IBGE divulgar o índice (por volta do dia 10 do mês seguinte).
+
+---
+
+## 6. Ingestão e limite de volume da API do IBGE
+
+### 6.1 O limite, medido em 2026-12-03
+| Chamada | Valores | Resultado |
+|---|---|---|
+| 6579, todos os municípios, 1 período | ~5,6 mil | 200 em 0,3 s |
+| 6579, todos os municípios, 5 períodos | ~28 mil | 200 em 2,5 s |
+| 6579, todos os municípios, 10 períodos | ~56 mil | 200 em **19 s** |
+| 6579, todos os municípios, 18 períodos | ~100 mil | **500** `Internal server error` |
+| 6579, MG (853 municípios), 22 períodos | ~18,8 mil | 200 em 1,8 s |
+| 5938, MG, 22 períodos | ~18,8 mil | 200 em **24 s** |
+
+O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**: devolve um 500 genérico. Por isso o coletor trabalha bem abaixo do teto e trata 500 como "partição grande demais" depois de esgotar os retries.
+
+### 6.2 Estratégia de divisão (`src/ingestao/particionador.py`)
+1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
+2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil). Quando surgir o ano 2027, MG passa de 20 mil e o particionador divide em dois grupos sozinho.
+3. **IPCA (7060)** não é particionado por UF: é uma localidade (Brasil) × ~82 meses, então **uma chamada por variável** (63 e 2265) com todos os meses.
+4. **Carga completa** = 1 (Localidades) + 27 × 3 tabelas municipais + 2 (IPCA) = **84 chamadas**.
+
+### 6.3 Resiliência (`src/ingestao/http.py`)
+- `requests.Session` com `urllib3.Retry`: 3 tentativas, backoff exponencial (1 s, 2 s, 4 s), para 429, 502, 503 e 504.
+- Cada chamada fica dentro de `try/except` (`requests.Timeout`, `requests.ConnectionError`, `requests.HTTPError`). O erro é registrado em `ops.execucao_etapa` com a URL e a mensagem, e nunca derruba o pipeline inteiro.
+- Timeout de `HTTP_TIMEOUT` segundos (padrão **120**, porque o PIB de MG leva ~24 s).
+- Pausa de `IBGE_PAUSA_SEGUNDOS` (padrão 0,5 s) entre chamadas; execução sequencial.
+- **HTTP 500 ou timeout persistente → bisseção:** divide a lista de períodos ao meio e tenta cada metade. Se um único período ainda falhar, divide a UF por mesorregião (`N6[N7[{mesorregiao_id}]]`, IDs vindos de `silver.dim_municipio`).
+- Partição que falha mesmo assim: registra em `ops.execucao_etapa`, segue com as demais e a execução termina como `parcial`.
+
+### 6.4 Validação por partição
+Para cada (agregado municipal, UF), o número de municípios retornados deve ser igual ao de `silver.dim_municipio` naquela UF, com tolerância documentada para municípios que não existiam no período (hoje só 5101837 em 4709 e 5938). Diferença fora disso gera uma checagem não bloqueante em `ops.checagem_qualidade`.
+
+---
+
+## 7. Carga de dados novos (incremental e idempotente)
+
+O desafio pede um workflow agendado que compare com o último período salvo, busque só o novo e atualize as três camadas. São dois workflows porque as fontes têm ritmos diferentes. O do IBGE roda **toda segunda-feira**, como no exemplo do enunciado.
+
+| Fonte | Agenda (UTC) | O que busca |
+|---|---|---|
+| **BCB** | `0 12 * * 1-5` (dias úteis, 09:00 de Brasília) | Para cada série: de `max(data)` em `silver.fato_indicador_macro` **menos 10 dias** até hoje. A sobreposição cobre feriados e eventuais correções. Sem watermark, busca desde `data_inicio_carga` de `dim_indicador`, em janelas de 5 anos. |
+| **IBGE** | `0 13 * * 1` (toda segunda, 10:00 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita. |
+| **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). |
+
+Em qualquer execução com dado novo, o pipeline segue bronze → silver → gold (§1.2). Sem dado novo, a gold é reconstruída do mesmo jeito (é barata) e a execução fica registrada em `ops.execucao` com 0 linhas novas, o que serve de prova de que o agendamento está vivo.
+
+Garantias:
+- **Bronze:** `ON CONFLICT DO NOTHING` pelo hash. Reexecutar no mesmo dia não duplica nada.
+- **Silver:** upsert com `IS DISTINCT FROM`. Valor igual não é reescrito.
+- **Gold:** sempre reconstruída inteira após qualquer carga (são ~5,6 mil municípios e algumas centenas de meses, leva segundos), dentro de uma transação.
+- **`--full`:** ignora watermarks e busca tudo de novo. Útil depois de mudar regra de limpeza.
+- **Concorrência:** os dois workflows usam o mesmo `concurrency: group: pipeline` do GitHub Actions, então nunca rodam ao mesmo tempo.
+
+---
+
+## 8. Aplicação (Streamlit)
+
+App multipágina em `src/app/`. Lê **só a gold** (e `ops` na página de Status), com `psycopg` e `st.cache_data(ttl=3600)`. Publicado no Streamlit Community Cloud (§9.5).
+
+Teste dos 30 segundos (Contexto, Etapa 7): o diretor de expansão abre o link e a página inicial já mostra, sem clicar em nada, o veredito do momento, as 5 cidades prioritárias com a nota final e uma frase do porquê de cada uma (o critério com maior contribuição).
+
+| Página | Arquivo | Responde | Conteúdo |
+|---|---|---|---|
+| Início | `main.py` | C2, C3 | Veredito do termômetro, top 5 do recorte padrão com nota final e principal motivo, frescor dos dados |
+| Ranking | `pages/1_Ranking.py` | C1, C2 | Tabela top 10 com nota de cada critério e nota final, barras empilhadas das 4 contribuições, destaque do top 5, lista "sem dados suficientes", **"Como o ranking é calculado"** |
+| Mercado da UF | `pages/2_Mercado_da_UF.py` | M1–M4 | Top 10 populosos, top crescimento, top PIB pc, cidades médias acima da média da UF |
+| Municípios | `pages/3_Municipios.py` | Etapa 7 | Tabela pesquisável de `gold.indicadores_municipio` (população, PIB, PIB per capita, crescimento, cada um com o ano) e cartão do município selecionado |
+| Brasil por região | `pages/4_Brasil_por_Regiao.py` | M5 | Barras por região com contagem e % de municípios de PIB pc alto |
+| Termômetro | `pages/5_Termometro.py` | E1–E3, C3 | Veredito, 3 cartões de sinal (valor atual, base, regra) e gráficos mensais de Selic, dólar e IPCA a partir de `gold.contexto_macro` |
+| Status do pipeline | `pages/6_Status.py` | R9 | Últimas execuções, linhas por camada, nulos, checagens |
+
+Comportamentos:
+- **Filtros globais:** região (padrão "Todas"), UF (padrão MG, ou "Todas"; a lista mostra só as UFs da região escolhida) e faixa de população (padrão 100–500 mil). Com a faixa padrão a tela lê `gold.ranking_expansao` filtrando `recorte_tipo`/`recorte`. Com outra faixa, chama `gold.fn_ranking(p_uf, p_regiao, p_pop_min, p_pop_max)`.
+- **"Como o ranking é calculado":** bloco em linguagem simples, montado a partir de `gold.pesos_ranking` (nunca com pesos fixos no código): (1) quem entra (faixa de população e dados completos); (2) os 4 critérios e o peso de cada um; (3) cada critério vira uma nota de 0 a 100 pela posição do município entre os elegíveis (percentil); (4) nota final = soma das notas × pesos; (5) limitações (sem dado de concorrência, PIB com ~2 anos de atraso).
+- **Fonte e ano** abaixo de cada indicador (colunas `fonte_*`, `ano_*`), conforme R7.
+- **Frescor:** banner em todas as páginas com a data da última execução `sucesso`. Se tiver mais de 7 dias, alerta amarelo; se a última execução foi `falha`, aviso com a data dos dados exibidos.
+- **Filtro vazio:** mensagem "Nenhum município nesta faixa" e sugestão de ampliar a faixa.
+- **Formatação:** números no padrão brasileiro (`1.234,5`), percentuais com 1 casa.
+- Gráficos com `plotly`.
+
+---
+
+## 9. Stack, estrutura e como rodar
+
+### 9.1 Stack
+| Camada | Tecnologia |
+|---|---|
+| Linguagem | Python 3.12 |
+| Coleta | `requests` + `urllib3.Retry` |
+| Banco | Supabase (PostgreSQL 15+), schemas `bronze`/`silver`/`gold`/`ops` |
+| Driver | `psycopg[binary]` 3 |
+| Transformação | SQL puro, versionado em arquivos |
+| Dashboard | `streamlit`, `pandas`, `plotly` |
+| Agendamento | GitHub Actions (cron) |
+| Testes | `pytest` |
+| Config | `python-dotenv` |
+
+### 9.2 Estrutura do repositório
+```
+radar-expansao/
+├── .github/workflows/
+│   ├── bcb.yml                 # cron dias úteis
+│   └── ibge.yml                # cron semanal (segunda-feira)
+├── src/
+│   ├── pipeline.py             # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
+│   ├── config.py               # lê .env
+│   ├── db.py                   # conexão e helpers de ops.execucao
+│   ├── ingestao/
+│   │   ├── http.py             # sessão, retry, timeout
+│   │   ├── particionador.py    # divisão UF × períodos e bisseção
+│   │   ├── ibge.py             # Localidades + Agregados → bronze
+│   │   └── bcb.py              # SGS → bronze
+│   ├── transformacao/
+│   │   ├── runner.py           # executa os .sql em ordem
+│   │   └── sql/
+│   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking
+│   │       ├── 10_silver/
+│   │       ├── 20_gold/
+│   │       └── 90_qualidade/
+│   └── app/
+│       ├── main.py             # arquivo principal no Streamlit Community Cloud
+│       ├── dados.py            # consultas ao gold/ops com cache
+│       └── pages/              # 1_Ranking … 6_Status (§8)
+├── tests/
+│   ├── fixtures/               # respostas reais das APIs (JSON)
+│   └── test_*.py
+├── prompts/                    # (P1) resumo por IA
+├── requirements.txt
+└── .env.example
+```
+
+### 9.3 Como rodar localmente
+```bash
+# 1. Ambiente
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install -r requirements.txt
+
+# 2. Configuração
+cp .env.example .env              # preencher SUPABASE_DB_URL (string do pooler, modo session)
+
+# 3. Criar schemas, tabelas, seeds e função
+python -m src.transformacao.runner --ddl
+
+# 4. Primeira carga completa (~84 chamadas ao IBGE + 4 ao BCB: 2 séries × 2 janelas de 5 anos desde 2019)
+python -m src.pipeline --fonte todas --full
+
+# 5. Dashboard
+streamlit run src/app/main.py
+
+# 6. Testes
+pytest
+```
+
+### 9.4 Agendamento no GitHub Actions
+1. Subir o repositório para o GitHub.
+2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL`.
+3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências e rodam `python -m src.pipeline --fonte <fonte>`.
+4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
+
+### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
+1. Em https://share.streamlit.io, criar o app apontando para o repositório no GitHub, branch `main`, arquivo principal `src/app/main.py`, Python 3.12. As dependências saem do `requirements.txt` da raiz.
+2. Em *App settings → Secrets*, colar `SUPABASE_DB_URL_APP` (role somente leitura `radar_app`, §13.2), no formato TOML: `SUPABASE_DB_URL_APP = "postgresql://..."`. O `src/config.py` lê primeiro as variáveis de ambiente e, se não achar, `st.secrets`.
+3. A conexão usa o mesmo **pooler em modo session (IPv4)** do §9.4.
+4. O app é **público** (exigência do desafio). Por isso ele só tem a role `radar_app`, sem acesso a `bronze` e `silver`, e nunca a `SUPABASE_DB_URL` do pipeline.
+5. O link público vai no topo do `README.md` e no material de entrega.
+6. O deploy é contínuo: todo push na `main` republica o app.
+
+---
+
+## 10. Variáveis de ambiente
+Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no código.
+
+| Variável | Obrigatória | Padrão | Uso |
+|---|---|---|---|
+| `SUPABASE_DB_URL` | sim | — | Pipeline. `postgresql://postgres.<ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres` |
+| `SUPABASE_DB_URL_APP` | sim no deploy; local, opcional | usa `SUPABASE_DB_URL` (só local) | Dashboard, com a role somente leitura `radar_app`. No Streamlit Community Cloud é a única variável configurada |
+| `IBGE_LIMITE_VALORES` | não | `20000` | Teto de valores por chamada (§6.2) |
+| `IBGE_PAUSA_SEGUNDOS` | não | `0.5` | Pausa entre chamadas |
+| `HTTP_TIMEOUT` | não | `120` | Timeout por requisição, em segundos |
+| `LOG_LEVEL` | não | `INFO` | |
+| `TEST_DB_URL` | só testes | — | Banco ou schema descartável para testes de SQL |
+
+No Streamlit Community Cloud, o segredo vai em *App settings → Secrets* (§9.5). Localmente, quem preferir pode usar `.streamlit/secrets.toml`, que já está no `.gitignore`.
+
+---
+
+## 11. Qualidade de dados e observabilidade
+
+Cada execução cria um registro em `ops.execucao` e um por tabela em `ops.execucao_etapa` (início, fim, status, linhas por camada, nulos), conforme R9.
+
+Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem_qualidade`:
+
+| Checagem | Camada | Bloqueante? |
+|---|---|---|
+| Nº de municípios em `silver.dim_municipio` = retorno da API Localidades; 27 UFs; 5 regiões | silver | sim |
+| Códigos coerentes: `left(municipio_id, 2)::smallint = uf_id` e `left(municipio_id, 1)::smallint = regiao_id` da UF | silver | sim |
+| Nenhuma PK duplicada (garantida pela PK, conferida por contagem) | silver | sim |
+| `valor > 0` para `populacao_*` e `pib` quando não nulo | silver | sim |
+| `dim_calendario` cobre de 2001-01-01 até a maior data dos fatos (garantido pela FK) | silver | sim |
+| Cobertura: municípios com população no último ano ≥ 99,9% | silver | não |
+| Série BCB diária sem lacuna > 5 dias úteis no último ano | silver | não |
+| IPCA sem mês faltando desde 2020-01 até o último mês divulgado | silver | não |
+| Soma dos pesos por vertical = 1 | gold | sim |
+| Para cada linha do ranking, `abs(Σ contrib − score) ≤ 0,01` | gold | sim |
+| `ranking_expansao` tem 33 recortes e só municípios com `dados_suficientes` e dentro da faixa | gold | sim |
+| Termômetro tem exatamente 3 sinais e 1 veredito | gold | sim |
+
+Checagem **bloqueante** que falha na gold → `ROLLBACK` da transação: o dashboard continua com a gold anterior e a execução fica `parcial`. Checagem não bloqueante só gera alerta na página de Status.
+
+Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias.
+
+---
+
+## 12. Testes
+
+| Tipo | O que cobre | Como |
+|---|---|---|
+| Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest, função Python espelho da regex usada no SQL |
+| Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG com 23 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
+| Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
+| Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe) | pytest contra `TEST_DB_URL` |
+| Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
+| Conferência manual (PRD §12) | Top 10 mais populosos de MG e Selic atual iguais aos sites do IBGE e do BCB | checklist na entrega |
+
+---
+
+## 13. Decisões, segurança e riscos
+
+### 13.1 Decisões de arquitetura (ADRs curtas)
+- **ADR-1 — Agendamento no GitHub Actions.** Gratuito, não depende de máquina ligada, os segredos ficam em GitHub Secrets e o histórico de execuções fica visível. Alternativas descartadas: agendador do Windows (exige PC ligado) e `pg_cron` (não roda Python/Requests).
+- **ADR-2 — ELT com transformação em SQL no Supabase.** Os dados são pequenos (dezenas de milhares de linhas), o Postgres achata JSONB nativamente e o SQL fica versionado e legível. O Python não carrega DataFrames grandes e a regra do ranking existe num único lugar (`fn_ranking`), usada pelo pipeline e pelo dashboard.
+- **ADR-3 — Bronze em tabelas JSONB.** A resposta bruta fica consultável por SQL e alimenta a silver direto, sem etapa extra de leitura de arquivos. O hash dá idempotência sem lógica adicional.
+- **ADR-4 — Crescimento populacional entre Censo 2022 e a última estimativa.** As duas pontas têm a mesma base metodológica. A janela é curta (hoje 4 anos), mas é a leitura mais recente e consistente disponível. A taxa geométrica 2010–2022 (variável 10605 do 4709) fica como alternativa documentada.
+- **ADR-5 — Séries macro obrigatórias do desafio.** IPCA vem do IBGE (7060: variável 63 mensal, mais a 2265 acumulada em 12 meses) e câmbio da série SGS 10813, como exige o `Contexto.md`. Substituem as séries 433, 13522 e 1 do SGS da versão anterior. Consequências: uma fonte por indicador; o deflator do PIB passa a começar em 2020-01 (suficiente para N − 3 ≥ 2020, §5.2); o termômetro passa a ler câmbio livre (compra) em vez de PTAX (venda). Na variação de 12 meses usada no sinal, a diferença entre as duas cotações é desprezível.
+- **ADR-6 — Dashboard no Streamlit Community Cloud.** Obrigatório no desafio (link público). É gratuito, faz deploy direto do GitHub e guarda segredos fora do repositório. Como o link é público, o app usa só a role somente leitura `radar_app` (§13.2).
+- **ADR-7 — Silver em modelo estrela com fato "longo".** Os fatos guardam uma linha por (chave, indicador) em vez de uma coluna por indicador. Novos indicadores (permitidos pelo desafio) entram como linha no seed de `dim_indicador`, sem `ALTER TABLE`. A gold faz o pivot.
+
+### 13.2 Segurança
+- Schemas fora da lista de schemas expostos do PostgREST. Nada é acessível pela chave `anon` do Supabase.
+- Role `radar_app` com `USAGE` em `gold` e `ops` e `SELECT` nas tabelas, mais `EXECUTE` em `gold.fn_ranking`. Sem acesso a `bronze` e `silver`.
+- O pipeline usa a role `postgres` só no GitHub Actions e na máquina do engenheiro.
+- `.env` e `.streamlit/secrets.toml` no `.gitignore` (já estão).
+
+### 13.3 Riscos
+| Risco | Impacto | Mitigação |
+|---|---|---|
+| API do IBGE devolve 500 sem explicar | Carga incompleta | Teto conservador (20 mil), bisseção, execução `parcial` com gold anterior preservada |
+| IBGE muda ID de tabela/variável ou cria tabela nova de estimativas | Ingestão quebra ou fica desatualizada | Conferir `/metadados` a cada carga completa; IDs em um único arquivo de configuração |
+| Defasagem do PIB (~2 anos) | Ranking usa PIB de 2023 | Ano de referência visível na tela (R7) |
+| Denominador do PIB pc em anos ≤ 2021 vem de estimativas da base 2010 | Dinamismo enviesado para cidades superestimadas | Uso em percentil e peso de 15%; limitação documentada; revisitar quando houver 2024+ de PIB |
+| Projeto free do Supabase é pausado após 7 dias sem atividade | Dashboard sem banco | O cron diário do BCB mantém o projeto ativo |
+| GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Alerta de frescor > 7 dias no dashboard; reativar o workflow |
+| App do Streamlit Community Cloud hiberna sem acessos | Primeiro acesso demora e mostra a tela de "acordar o app" | Abrir o link antes de qualquer apresentação; a hibernação não afeta os dados |
+| IBGE muda a tabela do IPCA (nova estrutura de pesos, como a 7060 substituiu a anterior em 2020) | IPCA para de atualizar | Checagem não bloqueante de mês faltando (§11); conferir `/metadados` na carga completa |
+| Limite de 500 MB do Supabase free | Bronze cresce | Dedup por hash; carga completa do IBGE ≈ 10 MB; monitorar o tamanho na página de Status |
+
+---
+
+## 14. Questões em aberto
+| Questão | Quem responde | Bloqueia? |
+|---|---|---|
+| Os limiares do termômetro (±0,5 p.p. Selic, ±0,10 p.p. IPCA, −5%/+10% dólar) fazem sentido no histórico desde 2019? | Dados (calibrar na fase 2) | Não |
+| A faixa 100–500 mil é a certa? Capitais devem ser excluídas mesmo dentro da faixa? | Cliente | Não |
+| Os pesos 30/30/25/15 refletem a estratégia da rede? | Cliente + consultoria | Não |
+
+Resolvidas por esta spec (eram bloqueantes no PRD §13): tabelas e séries exatas (§2, ADR-5), método do crescimento populacional (§5.2, ADR-4), onde o pipeline roda (§9.4, ADR-1) e onde o dashboard é hospedado (§9.5, ADR-6, exigência do desafio).
