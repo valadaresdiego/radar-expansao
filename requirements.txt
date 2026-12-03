@@ -1,3 +1,15 @@
+# Dashboard
 streamlit
 pandas
+plotly
+
+# Coleta e banco
+requests
+psycopg[binary]>=3.1
+
+# Configuração
 python-dotenv
+
+# Testes
+pytest
+responses
