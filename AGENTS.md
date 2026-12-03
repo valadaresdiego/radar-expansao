@@ -43,7 +43,7 @@
 Toda transformação é SQL dentro do banco (ELT): o Python só coleta e orquestra.
 
 ## Convenções de nomes
-Tudo em português, `snake_case`, sem acento (tipos e chaves: `spec.md` §3.1).
+Tudo em português, `snake_case`, sem acento. Fonte oficial e tipos: `spec.md` §3.1.
 
 **Banco**
 - Schema = camada: `bronze`, `silver`, `gold`, `ops`.

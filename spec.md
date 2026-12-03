@@ -237,11 +237,29 @@ erDiagram
 ```
 
 ### 3.1 Convenções
-- Nomes em português, `snake_case`, sem acento.
-- `municipio_id` é sempre `char(7)` (código IBGE de 7 dígitos), inclusive em gold.
-- Datas em `date`, instantes em `timestamptz` (UTC).
+Nomes em português, `snake_case`, sem acento, no banco, nos arquivos e no código Python.
+
+**Banco**
+- Schema = camada: `bronze`, `silver`, `gold`, `ops`.
+- Bronze: `<fonte>_<api>` (`ibge_agregados`, `bcb_sgs`).
+- Silver: `dim_<entidade>` e `fato_<assunto>`.
+- Gold: o nome diz o que a tabela responde (`ranking_expansao`); views com prefixo `vw_`, funções com `fn_`.
+- Chaves `<entidade>_id`. `municipio_id` é sempre `char(7)` (código IBGE de 7 dígitos), inclusive em gold.
+- Datas em `date`, instantes em `timestamptz` (UTC). Colunas de instante terminam em `_em` (`coletado_em`, `atualizado_em`).
+- Unidade no nome quando não é óbvia: `pib_mil_reais`, `cagr_pop_pct`.
+- Ano de referência em `ano_<indicador>`, fonte em `fonte_<indicador>`.
 - Valores monetários em `numeric`, nunca `float`.
 - Toda tabela tem chave primária. Toda DDL é idempotente (`CREATE ... IF NOT EXISTS`, `CREATE OR REPLACE`).
+
+**Arquivos**
+- SQL: `NN_<tabela>.sql` dentro de cada pasta de `src/transformacao/sql/`, porque o runner executa em ordem alfabética (`01_dim_calendario.sql`).
+- Páginas Streamlit: `N_Nome.py` (`1_Ranking.py`, §8).
+- Testes: `tests/test_<modulo>.py`.
+- Fixtures: `tests/fixtures/<fonte>_<codigo>_<recorte>.json` (`ibge_6579_mg.json`, `bcb_432.json`).
+
+**Python**
+- Módulos e funções em `snake_case`; funções começam com verbo (`coletar_agregado`, `montar_url`).
+- Constantes e variáveis de ambiente em `MAIUSCULAS`, com prefixo da fonte quando houver (`IBGE_LIMITE_VALORES`).
 
 ### 3.2 Bronze (resposta bruta)
 Append-only. A resposta é gravada **exatamente como veio**, sem nenhuma transformação. A unicidade inclui `payload_hash` (SHA-256 do corpo da resposta): se a mesma partição retornar o mesmo conteúdo, o `INSERT ... ON CONFLICT DO NOTHING` não cria linha nova. Se o IBGE revisar um número, o hash muda e a nova versão é guardada ao lado da antiga.
