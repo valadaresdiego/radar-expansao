@@ -23,8 +23,6 @@ IBGE_URL_BASE = "https://servicodados.ibge.gov.br"
 ENDPOINT_LOCALIDADES = "/api/v1/localidades/municipios"
 PARAMETROS_LOCALIDADES = {"view": "nivelado"}
 ENDPOINT_AGREGADOS = "/api/v3/agregados"
-# Filtro do índice geral do IPCA, fixo na URL das partições N1 (spec.md §2.2).
-CLASSIFICACAO_IPCA = "315[7169]"
 
 SQL_INSERIR_LOCALIDADES = """
 INSERT INTO bronze.ibge_localidades
@@ -72,7 +70,7 @@ def coletar_localidades(
 # --- Agregados v3: população, Censo, PIB e IPCA (spec.md §2.2, §6) ---------------
 
 SQL_LER_INDICADOR = """
-SELECT fonte, agregado, variavel, escopo, unidade
+SELECT fonte, agregado, variavel, escopo, unidade, classificacao
 FROM silver.dim_indicador
 WHERE indicador = %s
 """
@@ -117,6 +115,7 @@ class IndicadorIbge:
     variavel: int
     escopo: str
     unidade: str
+    classificacao: str | None = None  # filtro classificacao= da API (ex.: 315[7169]); None = sem filtro
 
 
 @dataclass(frozen=True)
@@ -140,14 +139,14 @@ class ResultadoColeta:
 
 
 def ler_indicador_ibge(conn: psycopg.Connection, indicador: str) -> IndicadorIbge:
-    """Agregado, variável, escopo e unidade do indicador. ``ValueError`` se não for do IBGE."""
+    """Agregado, variável, escopo, unidade e classificação do indicador. ``ValueError`` se não for do IBGE."""
     linha = conn.execute(SQL_LER_INDICADOR, (indicador,)).fetchone()
     if linha is None:
         raise ValueError(f"Indicador inexistente em silver.dim_indicador: {indicador!r}")
-    fonte, agregado, variavel, escopo, unidade = linha
+    fonte, agregado, variavel, escopo, unidade, classificacao = linha
     if fonte != "IBGE" or agregado is None or variavel is None:
         raise ValueError(f"Indicador {indicador!r} não é do IBGE Agregados (fonte={fonte!r})")
-    return IndicadorIbge(indicador, agregado, variavel, escopo, unidade)
+    return IndicadorIbge(indicador, agregado, variavel, escopo, unidade, classificacao)
 
 
 def ler_localidades_por_uf(
@@ -176,15 +175,16 @@ def montar_url(particao: Particao) -> tuple[str, dict[str, str], str]:
     """``(endpoint, parametros, url)`` da partição, no formato do spec.md §2.2.
 
     A query string é montada à mão para os colchetes saírem literais
-    (``N1[all]&classificacao=315[7169]``). Partição ``N1[all]`` (macro) leva o filtro do IPCA.
+    (``N1[all]&classificacao=315[7169]``). O filtro ``classificacao`` só entra quando a partição
+    o traz (vem de ``silver.dim_indicador.classificacao``).
     """
     endpoint = (
         f"{ENDPOINT_AGREGADOS}/{particao.agregado}/periodos/{particao.periodos}"
         f"/variaveis/{particao.variavel}"
     )
     parametros = {"localidades": particao.localidades}
-    if particao.localidades == particionador.LOCALIDADES_BRASIL:
-        parametros["classificacao"] = CLASSIFICACAO_IPCA
+    if particao.classificacao:
+        parametros["classificacao"] = particao.classificacao
     query = "&".join(f"{chave}={valor}" for chave, valor in parametros.items())
     return endpoint, parametros, f"{IBGE_URL_BASE}{endpoint}?{query}"
 
@@ -342,7 +342,8 @@ def coletar_agregado(
     Agregado, variável e escopo vêm de ``silver.dim_indicador``. ``periodos=None`` é a carga
     completa: confere ``/metadados`` (só avisa) e busca todos os períodos de ``/periodos``.
     Municipal: uma partição por UF (contagem de municípios da Localidades mais recente na
-    bronze); macro (IPCA): uma chamada ``N1[all]`` com ``classificacao=315[7169]``.
+    bronze); macro (IPCA): uma chamada ``N1[all]`` com a ``classificacao`` do indicador (ex.: ``315[7169]``,
+    lida de ``dim_indicador``).
 
     500 ou timeout → bisseção dos períodos; período único → mesorregiões da UF. Partição que
     falha mesmo assim vai para ``resultado.falhas`` e as demais seguem (a execução fica
@@ -366,7 +367,8 @@ def coletar_agregado(
         coletor.esperar()
         periodos = listar_periodos(ind.agregado, sessao=coletor.sessao)
     for particao in particionador.planejar_particoes(
-        ind.agregado, ind.variavel, municipios_por_uf, periodos, escopo=ind.escopo
+        ind.agregado, ind.variavel, municipios_por_uf, periodos,
+        escopo=ind.escopo, classificacao=ind.classificacao,
     ):
         coletor.coletar(particao)
     resultado = coletor.resultado

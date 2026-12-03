@@ -113,6 +113,26 @@ def test_ipca_uma_particao_por_variavel():
         assert p[0].periodos.split("|") == MESES_IPCA
 
 
+def test_macro_propaga_a_classificacao():
+    p = planejar_particoes(
+        7060, 63, {}, MESES_IPCA, escopo=ESCOPO_MACRO, classificacao="315[7169]"
+    )
+    assert [x.classificacao for x in p] == ["315[7169]"]
+
+
+def test_classificacao_default_none():
+    assert Particao(1, 2, "N1[all]", None, "2024").classificacao is None
+    p = planejar_particoes(7060, 63, {}, MESES_IPCA, escopo=ESCOPO_MACRO)
+    assert p[0].classificacao is None
+
+
+def test_municipal_ignora_a_classificacao():
+    p = planejar_particoes(
+        6579, 9324, {31: MG}, ["2024"], escopo=ESCOPO_MUNICIPAL, classificacao="315[7169]"
+    )
+    assert p[0].classificacao is None
+
+
 def test_escopo_invalido_levanta():
     with pytest.raises(ValueError):
         planejar_particoes(6579, 9324, MUNICIPIOS_POR_UF, ["2024"], escopo="regional")

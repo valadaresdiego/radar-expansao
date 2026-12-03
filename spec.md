@@ -184,7 +184,7 @@ Notas:
 - **6579 não tem 2007, 2010, 2022 nem 2023.** 2007 e 2010 foram anos de Contagem e Censo. 2022 vem do 4709 e 2023 é interpolado (§5.2).
 - **4709** foi escolhido em vez do 9514 porque não exige fixar classificações (sexo, idade, forma de declaração) em "Total". Mesma variável 93.
 - **PIB atrasado em relação à população.** O último PIB (2023) é três anos anterior à última estimativa de população (2026). Cada indicador guarda o próprio ano de referência (§3.4) e o PIB per capita usa a população do mesmo ano do PIB (§5.2), nunca a mais recente.
-- **7060** é a tabela do IPCA com a estrutura de pesos de 2020 e começa em janeiro/2020. Os períodos vêm no formato `AAAAMM`. A classificação 315 tem 457 categorias (grupos, itens, subitens). O filtro `315[7169]` (índice geral) é fixado na URL para não depender do comportamento padrão da API. O IBGE divulga o IPCA por volta do dia 10 do mês seguinte.
+- **7060** é a tabela do IPCA com a estrutura de pesos de 2020 e começa em janeiro/2020. Os períodos vêm no formato `AAAAMM`. A classificação 315 tem 457 categorias (grupos, itens, subitens). O filtro `315[7169]` (índice geral) é fixado na URL para não depender do comportamento padrão da API; ele não fica em Python: é lido de `silver.dim_indicador.classificacao` (seed `05_seed_dim_indicador.sql`). O IBGE divulga o IPCA por volta do dia 10 do mês seguinte.
 - A variável **2265** (acumulado em 12 meses) é um acréscimo permitido pelo desafio. Ela alimenta o termômetro (§5.6) sem precisar recalcular o acumulado a partir da variação mensal.
 - Carga completa busca **todos os períodos** das quatro tabelas. O score usa só os anos recentes, mas a série completa alimenta a ficha do município (R14, P1) e custa pouco.
 
@@ -350,6 +350,7 @@ erDiagram
 | escopo | text | `municipal` / `macro` |
 | fonte | text | `IBGE` / `BCB` |
 | agregado, variavel | int NULL | origem no IBGE |
+| classificacao | text NULL | filtro `classificacao=` da API Agregados (`315[7169]` nos dois IPCAs); NULL = sem filtro |
 | serie_sgs | int NULL | origem no BCB |
 | data_inicio_carga | date NULL | início do histórico na carga completa |
 
@@ -358,8 +359,8 @@ erDiagram
 | `populacao_estimada` | municipal | IBGE 6579 / 9324 |
 | `populacao_censo` | municipal | IBGE 4709 / 93 |
 | `pib` | municipal | IBGE 5938 / 37 (mil reais) |
-| `ipca_mensal` | macro | IBGE 7060 / 63 |
-| `ipca_12m` | macro | IBGE 7060 / 2265 |
+| `ipca_mensal` | macro | IBGE 7060 / 63, `classificacao` `315[7169]` |
+| `ipca_12m` | macro | IBGE 7060 / 2265, `classificacao` `315[7169]` |
 | `selic_meta` | macro | BCB 432 |
 | `dolar` | macro | BCB 10813 |
 
@@ -638,7 +639,7 @@ A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o s
 O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**: devolve um 500 genérico. Por isso o coletor trabalha bem abaixo do teto e trata o 500 como "partição grande demais". O 500 **não é repetido** (§6.3): para uma partição grande ele é determinístico, e cada nova tentativa custaria até ~20 s.
 
 ### 6.2 Estratégia de divisão (`src/ingestao/particionador.py`)
-O particionador não guarda códigos do IBGE: quem chama (o coletor) lê agregado, variável e `escopo` (`municipal` ou `macro`) de `silver.dim_indicador` e os passa a `planejar_particoes(..., escopo=...)`. O `escopo` é obrigatório e é ele que distingue o IPCA (N1, sem UF) dos agregados municipais; escopo desconhecido levanta `ValueError`.
+O particionador não guarda códigos do IBGE: quem chama (o coletor) lê agregado, variável, `escopo` (`municipal` ou `macro`) e `classificacao` de `silver.dim_indicador` e os passa a `planejar_particoes(..., escopo=..., classificacao=...)`; a `classificacao` (ex.: `315[7169]`) vai para a partição macro e `montar_url` só acrescenta `&classificacao=` quando a partição a traz. O `escopo` é obrigatório e é ele que distingue o IPCA (N1, sem UF) dos agregados municipais; escopo desconhecido levanta `ValueError`.
 
 1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
 2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil com 22 períodos). Com 23 períodos (o 6579 em 2027) MG ainda cabe: 853 × 23 = 19.619. Só com 24 períodos (20.472) passa de 20 mil e o particionador divide em dois grupos sozinho.
