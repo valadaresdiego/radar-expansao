@@ -522,7 +522,7 @@ Arquivos em `src/transformacao/sql/10_silver/`, executados em ordem alfabética.
 Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `dim_uf`, `dim_municipio`) e depois fatos, para as FKs sempre encontrarem a dimensão.
 
 1. **Versão mais recente por partição.** De cada tabela bronze, usar só a resposta mais nova por chave de partição:
-   `SELECT DISTINCT ON (agregado, variavel, localidades, periodos) ... ORDER BY ..., coletado_em DESC`.
+   `SELECT DISTINCT ON (agregado, variavel, localidades, periodos) ... ORDER BY ..., coletado_em DESC, id DESC` (o `id` desempata respostas gravadas no mesmo instante).
 2. **Dimensões.** Arquivos `01_dim_calendario.sql` a `04_dim_municipio.sql`; a faixa `1x_` fica para os fatos.
    - **Geográficas.** A resposta mais recente da API Localidades (`view=nivelado`), `ORDER BY coletado_em DESC, id DESC LIMIT 1` (o mesmo critério do coletor), alimenta `dim_regiao` (`regiao-id`, `regiao-sigla`, `regiao-nome`), `dim_uf` e `dim_municipio`, com `SELECT DISTINCT ON (<id>)` em cada nível. Linha que some da API **não** é apagada (os fatos dependem dela pela FK); a contagem do §11 detecta a divergência. Bronze vazia → nada a fazer.
    - **Calendário.** `generate_series` de 2001-01-01 até 31/12 do ano seguinte ao atual; `nome_mes` vem de um array em português (não de `to_char(..., 'TMMonth')`, que depende do locale do servidor).
@@ -539,7 +539,7 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
    - Agregados municipais (6579, 4709, 5938): `ano = periodo::smallint` → `fato_indicador_municipal`.
    - IPCA (7060): `data = to_date(periodo, 'YYYYMM')` (dia 1 do mês) → `fato_indicador_macro`. A localidade é `1` (Brasil) e não vira chave.
 4. **Limpar valores.** Qualquer texto que não case com `^-?\d+(\.\d+)?$` vira **NULL, nunca zero**. Isso cobre os símbolos do IBGE: `-`, `..`, `...`, `X` e vazio. No IBGE, `-` significa "zero absoluto", mas população ou PIB municipal iguais a zero não existem, então NULL é o tratamento correto para estes indicadores. Caso real hoje: Boa Esperança do Norte (MT) vem com `"2024": "..."` na tabela 6579. O IPCA pode ser negativo (ex.: `-0.32` em 2026-08); a regex aceita o sinal.
-5. **Códigos padronizados.** Município: `lpad(id, 7, '0')::char(7)`. UF e região: `smallint` com os mesmos IDs do IBGE em todas as tabelas. Linhas cujo município não existe em `dim_municipio` são descartadas, contadas e registradas em `ops.execucao_etapa` (não quebram a FK).
+5. **Códigos padronizados.** Município: `lpad(id, 7, '0')::char(7)`. UF e região: `smallint` com os mesmos IDs do IBGE em todas as tabelas. Linhas cujo município não existe em `dim_municipio` são descartadas, contadas e registradas em `ops.execucao_etapa.linhas_descartadas` (não quebram a FK). A contagem é feita depois da deduplicação do item 8, ou seja, uma por chave `(municipio_id, ano, indicador)`.
 6. **Indicador de cada linha.** (agregado, variável) → `indicador` pelo seed de `dim_indicador`: 6579/9324 → `populacao_estimada`; 4709/93 → `populacao_censo`; 5938/37 → `pib`; 7060/63 → `ipca_mensal`; 7060/2265 → `ipca_12m`.
 7. **BCB.** `to_date(data, 'DD/MM/YYYY')`; `valor` passa pela mesma regra do item 4 e vira `numeric`. Série 432 → `selic_meta`; 10813 → `dolar`.
 8. **Remover duplicados.** As janelas do BCB se sobrepõem (§7) e a mesma partição do IBGE pode ter várias versões na bronze. Antes do upsert, `DISTINCT ON` pela chave do fato, ficando com a resposta mais recente. A PK impede duplicado residual.
@@ -551,7 +551,9 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
    WHERE silver.fato_indicador_municipal.valor IS DISTINCT FROM EXCLUDED.valor;
    ```
    Assim, `linhas_atualizadas` conta só mudanças reais (revisões da fonte).
-10. **Contagem de nulos.** Ao final de cada tabela, gravar em `ops.execucao_etapa.nulos` a quantidade de nulos por indicador (R3).
+10. **Contagem de nulos.** Ao final de cada tabela, gravar em `ops.execucao_etapa.nulos` a quantidade de nulos por indicador (R3). A contagem considera as linhas válidas processadas na execução (depois da deduplicação e dos descartes) e traz todos os indicadores do escopo, inclusive os que têm 0. Ex.: `{"pib": 0, "populacao_censo": 0, "populacao_estimada": 1}`.
+
+Arquivo do fato municipal: `11_fato_indicador_municipal.sql` (itens 1 e 3 a 10, num único statement com CTEs). O `(agregado, variavel)` vem do join com `dim_indicador` filtrado por `escopo = 'municipal'`; por isso o 7060 fica de fora sem nenhum código fixo no SQL.
 
 ---
 
@@ -736,6 +738,7 @@ radar-expansao/
 │   │   └── bcb.py              # SGS → bronze
 │   ├── transformacao/
 │   │   ├── runner.py           # executa os .sql em ordem
+│   │   ├── limpeza.py          # espelho em Python da regex de limpeza do SQL (só para teste)
 │   │   └── sql/
 │   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking
 │   │       ├── 10_silver/
@@ -859,7 +862,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 
 | Tipo | O que cobre | Como |
 |---|---|---|
-| Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest, função Python espelho da regex usada no SQL |
+| Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest (`tests/test_limpeza.py`), com `limpar_valor` de `src/transformacao/limpeza.py`, espelho da regex usada no SQL; o mesmo teste confere que o `.sql` contém exatamente `PADRAO_VALOR_NUMERICO` |
 | Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG (853 municípios) com 22 e 23 períodos cabe em 1 grupo (19.619 ≤ 20.000) e com 24 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe) | pytest contra `TEST_DB_URL` |

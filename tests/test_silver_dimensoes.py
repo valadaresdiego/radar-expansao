@@ -55,10 +55,12 @@ def executar(conn, execucao_id=None):
 
 
 def etapas(conn, execucao_id) -> dict[str, tuple[int, int]]:
+    """Etapas das dimensões nesta execução (os fatos da mesma pasta têm testes próprios)."""
     linhas = conn.execute(
         "SELECT tabela, linhas_inseridas, linhas_atualizadas FROM ops.execucao_etapa"
-        " WHERE execucao_id = %s AND camada = 'silver' AND status = 'sucesso'",
-        (execucao_id,),
+        " WHERE execucao_id = %s AND camada = 'silver' AND status = 'sucesso'"
+        " AND tabela = ANY(%s)",
+        (execucao_id, list(TABELAS)),
     ).fetchall()
     return {tabela: (inseridas, atualizadas) for tabela, inseridas, atualizadas in linhas}
 
