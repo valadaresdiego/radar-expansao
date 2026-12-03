@@ -287,6 +287,8 @@ Colunas de partição e unicidade de cada tabela:
 | **`bronze.ibge_agregados`** | `agregado int` (6579, 4709, 5938, 7060) · `variavel int` (9324, 93, 37, 63, 2265) · `localidades text` (`N6[N3[31]]`, `N6[N7[3101]]` no fallback do §6, `N1[all]` no IPCA) · `uf_id smallint NULL` (NULL no IPCA) · `mesorregiao_id int NULL` (só no fallback) · `periodos text` (ex.: `2024\|2025\|2026` ou `202609\|202610`) | `UNIQUE(agregado, variavel, localidades, periodos, payload_hash)` |
 | **`bronze.bcb_sgs`** | `serie_codigo int` (432, 10813) · `data_inicial date` · `data_final date` | `UNIQUE(serie_codigo, data_inicial, data_final, payload_hash)` |
 
+Detalhes da DDL (`03_bronze.sql`): todas as colunas comuns e as colunas de partição são `NOT NULL` (só `uf_id` e `mesorregiao_id` aceitam NULL), porque NULL nunca conflita num `UNIQUE` e deixaria passar duplicata. As constraints têm nome fixo para o `ON CONFLICT ON CONSTRAINT` ficar legível: `ibge_localidades_payload_hash_uk`, `ibge_agregados_particao_hash_uk`, `bcb_sgs_particao_hash_uk`. Cada tabela tem um índice `*_coletado_em_idx` com a chave da partição seguida de `coletado_em DESC`, para a consulta "versão mais recente" do §4 item 1.
+
 ### 3.3 Silver (modelo estrela, limpa e tipada)
 A silver segue o modelo estrela pedido no desafio (Etapa 4): **dimensões** de região, estado, município e calendário (mais um catálogo de indicadores) e **dois fatos**: indicadores municipais e indicadores macroeconômicos.
 
