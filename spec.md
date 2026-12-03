@@ -416,7 +416,7 @@ erDiagram
 | peso | numeric(5,4) | soma = 1 por vertical (checagem §11) |
 | | | `PRIMARY KEY (vertical, criterio)` |
 
-Seed: `academia` → 0,30 / 0,30 / 0,25 / 0,15.
+Seed: `academia` → 0,30 / 0,30 / 0,25 / 0,15 (`07_seed_pesos_ranking.sql`, `ON CONFLICT DO NOTHING`: reexecutar a DDL não sobrescreve um peso ajustado no banco). `criterio` tem `CHECK` nos quatro valores acima e `peso` tem `CHECK (peso BETWEEN 0 AND 1)`; a soma = 1 não é constraint, fica na checagem §11.
 
 **`gold.fn_ranking(p_uf text DEFAULT NULL, p_regiao text DEFAULT NULL, p_pop_min int DEFAULT 100000, p_pop_max int DEFAULT 500000, p_vertical text DEFAULT 'academia')`**
 Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_regiao` a sigla da região (`N`, `NE`, `SE`, `S`, `CO`). Os dois nulos significam Brasil. São dois parâmetros, e não um só, porque `SE` é ao mesmo tempo a sigla de Sergipe e a do Sudeste.
@@ -434,6 +434,8 @@ Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_
 | posicao | integer | |
 | | | `PRIMARY KEY (recorte_tipo, recorte, municipio_id)` |
 
+Notas de `gold.ranking_expansao`: sem coluna `vertical` (na v1 só existe `academia`); `recorte_tipo` tem `CHECK` em `brasil`/`regiao`/`uf`.
+
 **`gold.vw_regiao_pib_alto`** (view, M5): `regiao_nome`, `municipios`, `municipios_pib_pc_alto`, `pct_pib_pc_alto`.
 
 **`gold.contexto_macro`** — uma linha por mês, com a evolução de Selic, câmbio e IPCA (nome exigido pelo desafio; base dos gráficos de 24 meses)
@@ -445,6 +447,8 @@ Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_
 | dolar_media | numeric | média do mês |
 | ipca_mensal | numeric | IBGE 7060/63 |
 | ipca_12m | numeric | IBGE 7060/2265 |
+
+Notas gerais da gold (`06_gold.sql`): as tabelas não têm FK para a silver (são truncadas e reconstruídas, §1.3); os campos de domínio fechado têm `CHECK` com os textos exatos listados (`indicador`, `unidade_variacao`, `sinal`, `veredito`); as colunas de `contexto_macro` e do termômetro são `numeric` sem precisão; fora as PKs, as colunas de valor são nuláveis.
 
 **`gold.termometro_sinal`** — um registro por indicador
 | Coluna | Tipo |
