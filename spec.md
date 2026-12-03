@@ -678,6 +678,7 @@ Comportamentos:
 | Agendamento | GitHub Actions (cron) |
 | Testes | `pytest` |
 | Config | `python-dotenv` |
+| Gestão de tarefas | GitHub Issues no repositório do projeto; commits citam a issue (`Refs #N` / `Closes #N`) |
 
 ### 9.2 Estrutura do repositório
 ```

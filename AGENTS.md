@@ -10,6 +10,8 @@
 7. Valor ausente da fonte vira `NULL`.
 8. A regra do ranking vive só em `gold.fn_ranking`; os pesos vêm de `gold.pesos_ranking`.
 9. Testes rodam sem rede: `responses` + fixtures reais em `tests/fixtures/`. Ao relatar testes, cole a saída literal do `pytest`; se não rodou, diga que não rodou.
+10. As tarefas do projeto ficam no GitHub Issues (`gh issue list`, `gh issue view <n>`). Trabalhe a partir da issue e vincule o commit a ela (ver Commits).
+11. Surgiu algum novo ajuste ou feature, registre como backlog nas issues do GitHub (`gh issue create`).
 
 ## Nunca
 | Nunca | Faça no lugar |
@@ -71,6 +73,7 @@ Formato `<tipo>(<escopo>): <descrição>`.
 - Escopo: `ingestao`, `transformacao`, `app`, `spec`, `agents`, …
 - Descrição em português, no imperativo, até 72 caracteres, sem ponto final: `feat(ingestao): cria coletor do SGS`.
 - Corpo: um item por arquivo, dizendo o que mudou e por quê.
+- Commit ligado a uma issue cita o número no corpo: `Refs #12` (avança a tarefa) ou `Closes #12` (conclui e fecha a issue).
 - Um assunto por commit. Mudança de modelo leva o `spec.md` junto.
 - Commit e push só quando o usuário pedir.
 - Commit feito por agente termina com o trailer `Co-Authored-By` do agente.
