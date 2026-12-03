@@ -1,4 +1,4 @@
-"""Testes da carga de silver.fato_indicador_municipal a partir da bronze do IBGE (issue #14).
+"""Testes da carga de silver.fato_indicador_municipal (issue #14) e fato_indicador_macro (issue #15).
 
 Rodam contra TEST_DB_URL (nunca produção), dentro de uma transação desfeita no fim.
 Fixtures reais: 6579, 4709 e 5938 de MG (853 municípios) e 6579 de 5101837 (Boa Esperança do
@@ -9,6 +9,8 @@ a Localidades é montada a partir dos municípios das próprias fixtures (a fixt
 
 import copy
 import json
+from datetime import date
+from decimal import Decimal
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -22,6 +24,7 @@ pytestmark = pytest.mark.integracao
 
 PASTA = "10_silver"
 TABELA = "fato_indicador_municipal"
+TABELA_MACRO = "fato_indicador_macro"
 BOA_ESPERANCA = "5101837"
 ABADIA = "3100104"  # Abadia dos Dourados - MG, primeiro município das fixtures de MG
 # uf_id -> (sigla, nome, regiao_id, regiao_sigla, regiao_nome)
@@ -114,18 +117,18 @@ def executar(conn, execucao_id=None):
     return runner.executar_pasta(conn, PASTA, params)
 
 
-def etapa(conn, execucao_id) -> tuple:
+def etapa(conn, execucao_id, tabela=TABELA) -> tuple:
     """``(inseridas, atualizadas, descartadas, nulos)`` da etapa do fato nesta execução."""
     return conn.execute(
         "SELECT linhas_inseridas, linhas_atualizadas, linhas_descartadas, nulos"
         " FROM ops.execucao_etapa"
         " WHERE execucao_id = %s AND camada = 'silver' AND tabela = %s AND status = 'sucesso'",
-        (execucao_id, TABELA),
+        (execucao_id, tabela),
     ).fetchone()
 
 
-def contar(conn, where: str = "true", params=()) -> int:
-    return conn.execute(f"SELECT count(*) FROM silver.{TABELA} WHERE {where}", params).fetchone()[0]
+def contar(conn, where: str = "true", params=(), tabela=TABELA) -> int:
+    return conn.execute(f"SELECT count(*) FROM silver.{tabela} WHERE {where}", params).fetchone()[0]
 
 
 def valor(conn, municipio_id, ano, indicador):
@@ -310,3 +313,183 @@ def test_bronze_vazia_nao_quebra(conn_teste):
     executar(conn_teste, execucao_id)
     assert contar(conn_teste) == 0
     assert etapa(conn_teste, execucao_id) == (0, 0, 0, nulos())
+
+
+# --- fato_indicador_macro (issue #15) -------------------------------------------------------
+
+def gravar_bcb(conn, payload, serie, data_inicial=date(2026, 9, 3), data_final=date(2026, 12, 3)):
+    """Grava ``payload`` em bronze.bcb_sgs com as colunas do coletor (src/ingestao/bcb.py)."""
+    corpo = json.dumps(payload, ensure_ascii=False).encode()
+    conn.execute(
+        """
+        INSERT INTO bronze.bcb_sgs
+            (execucao_id, fonte, endpoint, parametros, url, http_status, payload, payload_hash,
+             serie_codigo, data_inicial, data_final)
+        VALUES (%s, 'BCB', %s, %s, %s, 200, %s, %s, %s, %s, %s)
+        """,
+        (
+            nova_execucao(conn),
+            f"/dados/serie/bcb.sgs.{serie}/dados",
+            Jsonb({"formato": "json"}),
+            f"https://api.bcb.gov.br/dados/serie/bcb.sgs.{serie}/dados?formato=json",
+            Jsonb(payload),
+            calcular_hash(corpo),
+            serie,
+            data_inicial,
+            data_final,
+        ),
+    )
+
+
+def gravar_ipca(conn, payload, variavel):
+    gravar_agregado(conn, payload, 7060, variavel, localidades=particionador.LOCALIDADES_BRASIL)
+
+
+def etapa_macro(conn, execucao_id) -> tuple:
+    return etapa(conn, execucao_id, TABELA_MACRO)
+
+
+def contar_macro(conn, where: str = "true", params=()) -> int:
+    return contar(conn, where, params, TABELA_MACRO)
+
+
+def valor_macro(conn, indicador, data):
+    linha = conn.execute(
+        f"SELECT valor FROM silver.{TABELA_MACRO} WHERE indicador = %s AND data = %s",
+        (indicador, data),
+    ).fetchone()
+    assert linha is not None, f"sem linha para {indicador}/{data}"
+    return linha[0]
+
+
+def nulos_macro(ipca_12m=0, ipca_mensal=0, selic_meta=0, dolar=0) -> dict:
+    return {"dolar": dolar, "ipca_12m": ipca_12m, "ipca_mensal": ipca_mensal, "selic_meta": selic_meta}
+
+
+@pytest.fixture
+def macro(conn_teste, carregar_fixture):
+    """Bronze com IPCA 63 e 2265 e BCB 432 e 10813; 10_silver/ executada uma vez."""
+    dados = {
+        "ipca63": carregar_fixture("ibge_7060_br"),
+        "ipca2265": carregar_fixture("ibge_7060_2265_br"),
+        "selic": carregar_fixture("bcb_432"),
+        "dolar": carregar_fixture("bcb_10813"),
+    }
+    gravar_ipca(conn_teste, dados["ipca63"], 63)
+    gravar_ipca(conn_teste, dados["ipca2265"], 2265)
+    gravar_bcb(conn_teste, dados["selic"], 432)
+    gravar_bcb(conn_teste, dados["dolar"], 10813)
+    execucao_id = nova_execucao(conn_teste)
+    executar(conn_teste, execucao_id)
+    return execucao_id, dados
+
+
+def test_macro_roda_depois_do_municipal():
+    nomes = [p.name for p in runner.listar_arquivos(PASTA)]
+    assert nomes.index("12_fato_indicador_macro.sql") > nomes.index("11_fato_indicador_municipal.sql")
+
+
+def test_ipca_mensal_uma_linha_por_mes_no_dia_1(conn_teste, macro):
+    _, dados = macro
+    periodos = list(series(dados["ipca63"])[0]["serie"])
+    assert contar_macro(conn_teste, "indicador = 'ipca_mensal'") == len(periodos) == 10
+    assert contar_macro(conn_teste, "indicador = 'ipca_mensal' AND extract(day FROM data) <> 1") == 0
+    assert valor_macro(conn_teste, "ipca_mensal", date(2026, 1, 1)) == Decimal("0.33")
+
+
+def test_ipca_negativo_e_preservado(conn_teste, macro):
+    assert valor_macro(conn_teste, "ipca_mensal", date(2026, 8, 1)) == Decimal("-0.32")
+
+
+def test_ipca_12m_reticencias_viram_nulo_e_entram_na_contagem(conn_teste, macro):
+    execucao_id, dados = macro
+    assert contar_macro(conn_teste, "indicador = 'ipca_12m'") == len(series(dados["ipca2265"])[0]["serie"]) == 12
+    assert valor_macro(conn_teste, "ipca_12m", date(2020, 1, 1)) is None
+    assert valor_macro(conn_teste, "ipca_12m", date(2020, 12, 1)) == Decimal("4.52")
+    assert etapa_macro(conn_teste, execucao_id)[3] == nulos_macro(ipca_12m=11)
+
+
+def test_bcb_uma_linha_por_data(conn_teste, macro):
+    _, dados = macro
+    assert contar_macro(conn_teste, "indicador = 'selic_meta'") == len(dados["selic"]) == 92
+    assert contar_macro(conn_teste, "indicador = 'dolar'") == len(dados["dolar"]) == 62
+    assert valor_macro(conn_teste, "selic_meta", date(2026, 9, 3)) == Decimal("14.00")
+    assert valor_macro(conn_teste, "dolar", date(2026, 9, 3)) == Decimal("5.0956")
+
+
+def test_nenhum_valor_macro_zero(conn_teste, macro):
+    assert contar_macro(conn_teste, "valor = 0") == 0
+
+
+def test_primeira_execucao_registra_etapa_macro(conn_teste, macro):
+    execucao_id, _ = macro
+    assert etapa_macro(conn_teste, execucao_id) == (10 + 12 + 92 + 62, 0, 0, nulos_macro(ipca_12m=11))
+
+
+def test_reexecucao_macro_nao_altera_nada(conn_teste, macro):
+    antes = conn_teste.execute(
+        f"SELECT array_agg(ctid::text ORDER BY ctid) FROM silver.{TABELA_MACRO}"
+    ).fetchone()[0]
+    segunda = nova_execucao(conn_teste)
+    executar(conn_teste, segunda)
+    assert etapa_macro(conn_teste, segunda) == (0, 0, 0, nulos_macro(ipca_12m=11))
+    depois = conn_teste.execute(
+        f"SELECT array_agg(ctid::text ORDER BY ctid) FROM silver.{TABELA_MACRO}"
+    ).fetchone()[0]
+    assert depois == antes
+
+
+def test_janelas_sobrepostas_ficam_com_a_coleta_mais_recente(conn_teste, macro):
+    _, dados = macro
+    total = contar_macro(conn_teste, "indicador = 'selic_meta'")
+    janela = copy.deepcopy(dados["selic"][-5:])  # sobrepõe as 5 últimas datas
+    janela[-1]["valor"] = "13.50"  # revisão só na última data
+    gravar_bcb(conn_teste, janela, 432, data_inicial=date(2026, 11, 29), data_final=date(2026, 12, 3))
+
+    segunda = nova_execucao(conn_teste)
+    executar(conn_teste, segunda)
+
+    assert contar_macro(conn_teste, "indicador = 'selic_meta'") == total
+    assert valor_macro(conn_teste, "selic_meta", date(2026, 12, 3)) == Decimal("13.50")
+    assert etapa_macro(conn_teste, segunda)[:3] == (0, 1, 0)
+
+
+def test_valor_vazio_ou_traco_do_bcb_vira_nulo(conn_teste, carregar_fixture):
+    payload = copy.deepcopy(carregar_fixture("bcb_432"))[:3]
+    payload[0]["valor"], payload[1]["valor"] = "", "-"
+    gravar_bcb(conn_teste, payload, 432)
+    execucao_id = nova_execucao(conn_teste)
+    executar(conn_teste, execucao_id)
+
+    assert valor_macro(conn_teste, "selic_meta", date(2026, 9, 3)) is None
+    assert valor_macro(conn_teste, "selic_meta", date(2026, 9, 4)) is None
+    assert contar_macro(conn_teste, "valor = 0") == 0
+    assert etapa_macro(conn_teste, execucao_id) == (3, 0, 0, nulos_macro(selic_meta=2))
+
+
+def test_data_fora_do_calendario_e_descartada_e_contada(conn_teste):
+    payload = [{"data": "01/01/1999", "valor": "10.00"}, {"data": "03/09/2026", "valor": "14.00"}]
+    gravar_bcb(conn_teste, payload, 432)
+    execucao_id = nova_execucao(conn_teste)
+    executar(conn_teste, execucao_id)
+
+    assert contar_macro(conn_teste) == 1
+    assert etapa_macro(conn_teste, execucao_id) == (1, 0, 1, nulos_macro())
+
+
+def test_sem_execucao_id_nao_grava_etapa_macro(conn_teste, carregar_fixture):
+    gravar_bcb(conn_teste, carregar_fixture("bcb_432"), 432)
+    total = "SELECT count(*) FROM ops.execucao_etapa WHERE tabela = %s"
+    antes = conn_teste.execute(total, (TABELA_MACRO,)).fetchone()[0]
+    executar(conn_teste)
+    assert conn_teste.execute(total, (TABELA_MACRO,)).fetchone()[0] == antes
+    assert contar_macro(conn_teste) == 92
+
+
+def test_indicadores_municipais_nao_entram_no_macro(conn_teste, macro, pop_mg):
+    gravar_localidades_de(conn_teste, pop_mg)
+    gravar_agregado(conn_teste, pop_mg, 6579, 9324, uf_id=31)
+    antes = contar_macro(conn_teste)
+    executar(conn_teste, nova_execucao(conn_teste))
+    assert contar_macro(conn_teste) == antes
+    assert contar_macro(conn_teste, "indicador NOT IN ('ipca_mensal', 'ipca_12m', 'selic_meta', 'dolar')") == 0
