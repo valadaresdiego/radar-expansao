@@ -1,9 +1,8 @@
 import pytest
 
 from src.ingestao.particionador import (
-    AGREGADO_IPCA,
-    AGREGADOS_MUNICIPAIS,
-    VARIAVEIS_IPCA,
+    ESCOPO_MACRO,
+    ESCOPO_MUNICIPAL,
     Particao,
     agrupar_periodos,
     bissectar,
@@ -12,6 +11,11 @@ from src.ingestao.particionador import (
 )
 
 MG = 853
+
+# Códigos usados só como dado de teste (a fonte real é silver.dim_indicador).
+AGREGADOS_MUNICIPAIS = {6579: 9324, 4709: 93, 5938: 37}
+AGREGADO_IPCA = 7060
+VARIAVEIS_IPCA = (63, 2265)
 
 # Contagem aproximada de municípios por UF (código IBGE da UF).
 MUNICIPIOS_POR_UF = {
@@ -92,24 +96,39 @@ def test_localidades_mesorregiao():
 
 
 def test_particao_municipal_formato():
-    p = planejar_particoes(6579, 9324, {31: MG}, ["2024", "2025", "2026"])
+    p = planejar_particoes(
+        6579, 9324, {31: MG}, ["2024", "2025", "2026"], escopo=ESCOPO_MUNICIPAL
+    )
     assert p == [Particao(6579, 9324, "N6[N3[31]]", 31, "2024|2025|2026")]
 
 
 def test_ipca_uma_particao_por_variavel():
     for variavel in VARIAVEIS_IPCA:
-        p = planejar_particoes(AGREGADO_IPCA, variavel, MUNICIPIOS_POR_UF, MESES_IPCA)
+        p = planejar_particoes(
+            AGREGADO_IPCA, variavel, MUNICIPIOS_POR_UF, MESES_IPCA, escopo=ESCOPO_MACRO
+        )
         assert len(p) == 1
         assert p[0].localidades == "N1[all]"
         assert p[0].uf_id is None
         assert p[0].periodos.split("|") == MESES_IPCA
 
 
-def test_agregado_ou_variavel_desconhecidos():
+def test_escopo_invalido_levanta():
     with pytest.raises(ValueError):
-        planejar_particoes(6579, 93, MUNICIPIOS_POR_UF, ["2024"])
-    with pytest.raises(ValueError):
-        planejar_particoes(7060, 1, {}, ["202001"])
+        planejar_particoes(6579, 9324, MUNICIPIOS_POR_UF, ["2024"], escopo="regional")
+
+
+def test_escopo_macro_ignora_municipios_por_uf():
+    com_ufs = planejar_particoes(7060, 63, MUNICIPIOS_POR_UF, MESES_IPCA, escopo=ESCOPO_MACRO)
+    sem_ufs = planejar_particoes(7060, 63, {}, MESES_IPCA, escopo=ESCOPO_MACRO)
+    assert com_ufs == sem_ufs
+    assert len(com_ufs) == 1
+
+
+def test_mesorregiao_id_default_none():
+    assert Particao(1, 2, "N1[all]", None, "2024").mesorregiao_id is None
+    p = planejar_particoes(6579, 9324, {31: MG}, ["2024"], escopo=ESCOPO_MUNICIPAL)
+    assert p[0].mesorregiao_id is None
 
 
 def test_carga_completa_83_particoes_dentro_do_limite():
@@ -118,10 +137,13 @@ def test_carga_completa_83_particoes_dentro_do_limite():
     por_agregado = {6579: PERIODOS_6579, 4709: PERIODOS_4709, 5938: PERIODOS_5938}
     for agregado, variavel in AGREGADOS_MUNICIPAIS.items():
         particoes += planejar_particoes(
-            agregado, variavel, MUNICIPIOS_POR_UF, por_agregado[agregado], limite
+            agregado, variavel, MUNICIPIOS_POR_UF, por_agregado[agregado], limite,
+            escopo=ESCOPO_MUNICIPAL,
         )
     for variavel in VARIAVEIS_IPCA:
-        particoes += planejar_particoes(AGREGADO_IPCA, variavel, MUNICIPIOS_POR_UF, MESES_IPCA, limite)
+        particoes += planejar_particoes(
+            AGREGADO_IPCA, variavel, MUNICIPIOS_POR_UF, MESES_IPCA, limite, escopo=ESCOPO_MACRO
+        )
     assert len(particoes) == 27 * 3 + 2 == 83
     for p in particoes:
         if p.uf_id is not None:

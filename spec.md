@@ -629,6 +629,8 @@ A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o s
 O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**: devolve um 500 genérico. Por isso o coletor trabalha bem abaixo do teto e trata o 500 como "partição grande demais". O 500 **não é repetido** (§6.3): para uma partição grande ele é determinístico, e cada nova tentativa custaria até ~20 s.
 
 ### 6.2 Estratégia de divisão (`src/ingestao/particionador.py`)
+O particionador não guarda códigos do IBGE: quem chama (o coletor) lê agregado, variável e `escopo` (`municipal` ou `macro`) de `silver.dim_indicador` e os passa a `planejar_particoes(..., escopo=...)`. O `escopo` é obrigatório e é ele que distingue o IPCA (N1, sem UF) dos agregados municipais; escopo desconhecido levanta `ValueError`.
+
 1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
 2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil com 22 períodos). Com 23 períodos (o 6579 em 2027) MG ainda cabe: 853 × 23 = 19.619. Só com 24 períodos (20.472) passa de 20 mil e o particionador divide em dois grupos sozinho.
 3. **IPCA (7060)** não é particionado por UF: é uma localidade (Brasil) × ~82 meses, então **uma chamada por variável** (63 e 2265) com todos os meses.
@@ -870,7 +872,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Risco | Impacto | Mitigação |
 |---|---|---|
 | API do IBGE devolve 500 sem explicar | Carga incompleta | Teto conservador (20 mil), bisseção, execução `parcial` com gold anterior preservada |
-| IBGE muda ID de tabela/variável ou cria tabela nova de estimativas | Ingestão quebra ou fica desatualizada | Conferir `/metadados` a cada carga completa; IDs em um único arquivo de configuração |
+| IBGE muda ID de tabela/variável ou cria tabela nova de estimativas | Ingestão quebra ou fica desatualizada | Conferir `/metadados` a cada carga completa; IDs só em `silver.dim_indicador` (seed `05_seed_dim_indicador.sql`) |
 | Defasagem do PIB (~2 anos) | Ranking usa PIB de 2023 | Ano de referência visível na tela (R7) |
 | Denominador do PIB pc em anos ≤ 2021 vem de estimativas da base 2010 | Dinamismo enviesado para cidades superestimadas | Uso em percentil e peso de 15%; limitação documentada; revisitar quando houver 2024+ de PIB |
 | Projeto free do Supabase é pausado após 7 dias sem atividade | Dashboard sem banco | O cron diário do BCB mantém o projeto ativo |

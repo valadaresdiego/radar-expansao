@@ -4,21 +4,19 @@ Lógica pura, sem rede e sem banco. A API devolve 500 quando a chamada passa de
 algo entre ~56 mil e ~100 mil valores (municípios × períodos), então o coletor
 faz uma chamada por (agregado, variável, UF) e agrupa os períodos até
 ``IBGE_LIMITE_VALORES``.
+
+Este módulo não guarda códigos do IBGE: agregado, variável e ``escopo`` vêm de
+quem chama, lidos de ``silver.dim_indicador`` (único lugar dos códigos; spec.md
+§2.2 e §13.3). O ``escopo`` distingue o caso macro (IPCA, N1 sem UF) do municipal.
 """
 
 from dataclasses import dataclass
 
 from src.config import IBGE_LIMITE_VALORES
 
-# Único lugar onde ficam os códigos do IBGE (spec.md §2.2, risco do §13.3).
-# Agregados municipais (N6): agregado -> variável.
-AGREGADOS_MUNICIPAIS: dict[int, int] = {
-    6579: 9324,  # população estimada
-    4709: 93,  # população do Censo 2022
-    5938: 37,  # PIB municipal a preços correntes
-}
-AGREGADO_IPCA = 7060
-VARIAVEIS_IPCA: tuple[int, ...] = (63, 2265)  # variação mensal e acumulada em 12 meses
+# Valores de ``silver.dim_indicador.escopo``.
+ESCOPO_MUNICIPAL = "municipal"
+ESCOPO_MACRO = "macro"
 
 LOCALIDADES_BRASIL = "N1[all]"
 
@@ -32,6 +30,7 @@ class Particao:
     localidades: str
     uf_id: int | None
     periodos: str
+    mesorregiao_id: int | None = None  # preenchido só no fallback por mesorregião
 
 
 def agrupar_periodos(
@@ -78,18 +77,19 @@ def planejar_particoes(
     municipios_por_uf: dict[int, int],
     periodos: list[str],
     limite: int = IBGE_LIMITE_VALORES,
+    *,
+    escopo: str,
 ) -> list[Particao]:
     """Partições de um (agregado, variável).
 
-    Municipal: uma por (UF, grupo de períodos), em ordem de ``uf_id``.
-    IPCA (7060): uma só, ``N1[all]``, todos os meses, ``uf_id`` None.
+    ``macro``: uma só, ``N1[all]``, todos os períodos, ``uf_id`` None.
+    ``municipal``: uma por (UF, grupo de períodos), em ordem de ``uf_id``.
+    Outro ``escopo`` levanta ``ValueError``.
     """
-    if agregado == AGREGADO_IPCA:
-        if variavel not in VARIAVEIS_IPCA:
-            raise ValueError(f"Variável {variavel} desconhecida para o agregado {agregado}.")
+    if escopo == ESCOPO_MACRO:
         return [Particao(agregado, variavel, LOCALIDADES_BRASIL, None, "|".join(periodos))]
-    if AGREGADOS_MUNICIPAIS.get(agregado) != variavel:
-        raise ValueError(f"Agregado {agregado} / variável {variavel} desconhecidos.")
+    if escopo != ESCOPO_MUNICIPAL:
+        raise ValueError(f"Escopo {escopo!r} desconhecido (esperado 'municipal' ou 'macro').")
     particoes = []
     for uf_id in sorted(municipios_por_uf):
         for grupo in agrupar_periodos(periodos, municipios_por_uf[uf_id], limite):
