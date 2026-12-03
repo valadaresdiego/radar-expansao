@@ -10,7 +10,6 @@ from contextlib import contextmanager
 import psycopg
 import pytest
 
-from src import config
 from src.transformacao import runner
 
 
@@ -142,24 +141,7 @@ def test_cli_parametro_sem_igual_e_recusado():
         runner.montar_parser().parse_args(["--ddl", "--param", "execucao_id"])
 
 
-# --- integração (TEST_DB_URL) --------------------------------------------------
-
-
-@pytest.fixture
-def conn_teste():
-    """Conexão no banco de teste, dentro de uma transação sempre desfeita no fim."""
-    url = config.ler_variavel("TEST_DB_URL")
-    if url is None:
-        pytest.skip("TEST_DB_URL vazia: testes de integração SQL não rodam")
-    if url == config.ler_variavel("SUPABASE_DB_URL"):
-        pytest.fail("TEST_DB_URL igual a SUPABASE_DB_URL: os testes nunca rodam em produção")
-    try:
-        conn = psycopg.connect(url, connect_timeout=5)
-    except psycopg.OperationalError:
-        pytest.skip("banco de teste inacessível (suba com: docker compose up -d --wait)")
-    with conn:
-        with conn.transaction(force_rollback=True):
-            yield conn
+# --- integração (TEST_DB_URL; fixture conn_teste do conftest) ------------------
 
 
 COLUNAS_OPS = {
@@ -200,6 +182,7 @@ COLUNAS_OPS = {
 }
 
 
+@pytest.mark.integracao
 def test_ddl_roda_duas_vezes_e_cria_schemas_e_ops(conn_teste):
     runner.executar_pasta(conn_teste, runner.PASTA_DDL)
     runner.executar_pasta(conn_teste, runner.PASTA_DDL)
@@ -224,6 +207,7 @@ def test_ddl_roda_duas_vezes_e_cria_schemas_e_ops(conn_teste):
         assert colunas == esperado, tabela
 
 
+@pytest.mark.integracao
 def test_ops_aceita_execucao_valida_com_padroes(conn_teste):
     runner.executar_pasta(conn_teste, runner.PASTA_DDL)
     execucao_id, status = conn_teste.execute(
@@ -241,6 +225,7 @@ def test_ops_aceita_execucao_valida_com_padroes(conn_teste):
     assert (inseridas, descartadas) == (0, 0)
 
 
+@pytest.mark.integracao
 @pytest.mark.parametrize(
     "insert",
     [
@@ -258,6 +243,7 @@ def test_ops_execucao_recusa_dominio_invalido(conn_teste, insert):
             conn_teste.execute(insert)
 
 
+@pytest.mark.integracao
 def test_ops_etapa_recusa_camada_invalida(conn_teste):
     runner.executar_pasta(conn_teste, runner.PASTA_DDL)
     execucao_id = conn_teste.execute(
@@ -273,6 +259,7 @@ def test_ops_etapa_recusa_camada_invalida(conn_teste):
             )
 
 
+@pytest.mark.integracao
 def test_parametro_chega_ao_sql(conn_teste, tmp_path):
     pasta = criar_pasta(
         tmp_path,
@@ -282,6 +269,7 @@ def test_parametro_chega_ao_sql(conn_teste, tmp_path):
     assert conn_teste.execute("SELECT v FROM lido").fetchone()[0] == "f00d"
 
 
+@pytest.mark.integracao
 def test_erro_no_banco_desfaz_a_pasta_inteira(conn_teste, tmp_path):
     pasta = criar_pasta(
         tmp_path,

@@ -766,7 +766,7 @@ streamlit run src/app/main.py
 
 # 6. Testes (o banco de teste é um Postgres local em Docker; TEST_DB_URL já vem no .env.example)
 docker compose up -d --wait
-pytest
+pytest -rs                        # sem TEST_DB_URL ou sem o banco, os testes de integração viram skip
 docker compose down               # apaga o banco de teste
 ```
 
@@ -833,6 +833,8 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 ---
 
 ## 12. Testes
+
+**Infraestrutura (`tests/conftest.py`).** A sessão aplica `00_ddl/` em `TEST_DB_URL`; cada teste de integração (marcador `integracao`) recebe `conn_teste`, numa transação desfeita no fim (nada de `DROP`/`TRUNCATE`). `TEST_DB_URL` vazia ou banco fora do ar viram `skip` com motivo; `TEST_DB_URL` com o mesmo host, porta e banco de `SUPABASE_DB_URL` aborta a sessão. `mock_http` (`responses`) bloqueia qualquer requisição sem mock com `ConnectionError`; `carregar_fixture(nome)` lê `tests/fixtures/<nome>.json`.
 
 | Tipo | O que cobre | Como |
 |---|---|---|
