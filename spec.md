@@ -710,6 +710,7 @@ radar-expansao/
 │   ├── fixtures/               # respostas reais das APIs (JSON)
 │   └── test_*.py
 ├── prompts/                    # (P1) resumo por IA
+├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
 ├── requirements.txt
 └── .env.example
 ```
@@ -733,8 +734,10 @@ python -m src.pipeline --fonte todas --full
 # 5. Dashboard
 streamlit run src/app/main.py
 
-# 6. Testes
+# 6. Testes (o banco de teste é um Postgres local em Docker; TEST_DB_URL já vem no .env.example)
+docker compose up -d --wait
 pytest
+docker compose down               # apaga o banco de teste
 ```
 
 ### 9.4 Agendamento no GitHub Actions
@@ -764,7 +767,7 @@ Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no códi
 | `IBGE_PAUSA_SEGUNDOS` | não | `0.5` | Pausa entre chamadas |
 | `HTTP_TIMEOUT` | não | `120` | Timeout por requisição, em segundos |
 | `LOG_LEVEL` | não | `INFO` | |
-| `TEST_DB_URL` | só testes | — | Banco ou schema descartável para testes de SQL |
+| `TEST_DB_URL` | só testes | — | Banco descartável para testes de SQL. Local: `postgresql://postgres@127.0.0.1:5433/radar_teste`, o Postgres 17 do `compose.yaml` (sem senha, só em `127.0.0.1`, dados em `tmpfs`). Nunca o banco de produção |
 
 No Streamlit Community Cloud, o segredo vai em *App settings → Secrets* (§9.5). Localmente, quem preferir pode usar `.streamlit/secrets.toml`, que já está no `.gitignore`.
 

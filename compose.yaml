@@ -1,0 +1,31 @@
+# Postgres local e descartável para os testes de integração SQL (spec.md §12).
+# Não é o banco de produção: produção é o Supabase (SUPABASE_DB_URL).
+#
+#   docker compose up -d --wait     # sobe e espera ficar saudável
+#   docker compose down             # derruba e apaga tudo (dados em tmpfs)
+#
+# TEST_DB_URL=postgresql://postgres@127.0.0.1:5433/radar_teste
+# Use 127.0.0.1, não "localhost": no Windows, "localhost" tenta ::1 primeiro,
+# a porta só escuta em IPv4 e a conexão fica lenta ou trava.
+#
+# Sem senha (auth "trust") porque a porta só escuta em 127.0.0.1 e o banco
+# não guarda nada que importe. Assim nenhuma credencial vai para o repositório.
+services:
+  postgres_teste:
+    image: postgres:17-alpine          # spec.md §9.1 pede 15+; projetos novos do Supabase usam a 17
+    container_name: radar_postgres_teste
+    environment:
+      POSTGRES_DB: radar_teste
+      POSTGRES_USER: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "127.0.0.1:5433:5432"          # 5433 para não colidir com um Postgres local na 5432
+    tmpfs:
+      - /var/lib/postgresql/data       # banco zerado a cada "up"; testes não dependem de estado
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d radar_teste"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
