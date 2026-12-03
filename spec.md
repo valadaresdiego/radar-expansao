@@ -711,6 +711,7 @@ radar-expansao/
 │   └── test_*.py
 ├── prompts/                    # (P1) resumo por IA
 ├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
+├── pytest.ini                  # pythonpath = . e testpaths = tests
 ├── requirements.txt
 └── .env.example
 ```
@@ -768,6 +769,8 @@ Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no códi
 | `HTTP_TIMEOUT` | não | `120` | Timeout por requisição, em segundos |
 | `LOG_LEVEL` | não | `INFO` | |
 | `TEST_DB_URL` | só testes | — | Banco descartável para testes de SQL. Local: `postgresql://postgres@127.0.0.1:5433/radar_teste`, o Postgres 17 do `compose.yaml` (sem senha, só em `127.0.0.1`, dados em `tmpfs`). Nunca o banco de produção |
+
+`src/config.py` é o único lugar que lê essas variáveis. Ordem: variável de ambiente (o `.env` é carregado nela sem sobrescrever) → `st.secrets` (só quando o Streamlit já está carregado, ou seja, dentro do app) → padrão. Valor vazio conta como ausente. As opcionais viram constantes na importação; as obrigatórias são lidas só quando acessadas, porque cada ambiente tem só as suas, e a ausência gera `ErroConfiguracao` com o nome da variável, nunca com o valor. Logs de conexão mostram só `host:porta/banco`.
 
 No Streamlit Community Cloud, o segredo vai em *App settings → Secrets* (§9.5). Localmente, quem preferir pode usar `.streamlit/secrets.toml`, que já está no `.gitignore`.
 
