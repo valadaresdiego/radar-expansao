@@ -205,7 +205,7 @@ def conferir_metadados(
 
     Avisa se a variável sumiu do agregado, se a unidade difere de ``dim_indicador.unidade``
     (sem diferenciar maiúsculas) ou se nome/unidade mudaram desde a última resposta na bronze
-    (spec.md §13.3).
+    (spec.md §6.3, §13.3). Campo vazio no payload da bronze não é comparado (issue #44).
     """
     url = f"{IBGE_URL_BASE}{ENDPOINT_AGREGADOS}/{indicador.agregado}/metadados"
     try:
@@ -232,10 +232,20 @@ def _comparar_metadados(conn, indicador: IndicadorIbge, metadados: dict) -> list
             f"{rotulo}: unidade na API ({unidade!r}) difere de dim_indicador ({indicador.unidade!r})"
         )
     anterior = conn.execute(SQL_ULTIMA_VARIAVEL, (indicador.agregado, indicador.variavel)).fetchone()
-    if anterior is not None and anterior[0] is not None and tuple(anterior) != (nome, unidade):
-        avisos.append(
-            f"{rotulo}: nome/unidade mudou de {tuple(anterior)!r} para {(nome, unidade)!r}"
-        )
+    if anterior is not None:
+        # Campo vazio no payload de dados = não informado, não mudança. Ex.: a 7060 começa em
+        # 2020-01, o acumulado em 12 meses de 2020 vem "..." e, com o recorte começando nesses
+        # meses, a API devolve unidade "" (issue #44). Só compara o que veio preenchido.
+        mudancas = [
+            f"{campo} {antes!r} -> {agora!r}"
+            for campo, antes, agora in (
+                ("nome", anterior[0], nome),
+                ("unidade", anterior[1], unidade),
+            )
+            if antes and antes != agora
+        ]
+        if mudancas:
+            avisos.append(f"{rotulo}: mudou desde a última coleta: {'; '.join(mudancas)}")
     return avisos
 
 

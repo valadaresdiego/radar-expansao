@@ -385,6 +385,37 @@ def test_metadados_avisa_mudanca_de_nome_desde_a_ultima_coleta(
     assert len(avisos) == 1 and "mudou" in avisos[0]
 
 
+def test_metadados_ignora_unidade_vazia_no_payload(conn_teste, mock_http, pasta_fixtures, execucao_id):
+    """Issue #44: a 7060 começa em 2020-01, então o acumulado em 12 meses de 2020 vem "..." e,
+    com o recorte começando nesses meses, a API devolve ``unidade: ""``. Não é mudança de unidade."""
+    meses_2020 = [f"2020{mes:02d}" for mes in range(1, 13)]
+    mock_http.get(url_dados(7060, 2265, "|".join(meses_2020), "N1[all]", "315[7169]"),
+                  body=corpo(pasta_fixtures, "ibge_7060_2265_br"), content_type="application/json")
+    coletar(conn_teste, execucao_id, "ipca_12m", meses_2020)
+    mock_http.get(f"{BASE_AGREGADOS}/7060/metadados", body=corpo(pasta_fixtures, "ibge_7060_metadados"),
+                  content_type="application/json")
+
+    avisos = ibge.conferir_metadados(conn_teste, ibge.ler_indicador_ibge(conn_teste, "ipca_12m"))
+
+    assert avisos == []
+
+
+def test_metadados_avisa_unidade_preenchida_diferente_da_ultima_coleta(
+    conn_teste, mock_http, pasta_fixtures, carregar_fixture, execucao_id
+):
+    gravar_localidades(conn_teste, execucao_id, {31: {3101: 853}})
+    mock_http.get(url_dados(6579, 9324, "2026", "N6[N3[31]]"),
+                  body=corpo(pasta_fixtures, "ibge_6579_mg"), content_type="application/json")
+    coletar(conn_teste, execucao_id, "populacao_estimada", ["2026"])  # payload com unidade "Pessoas"
+    metadados = carregar_fixture("ibge_6579_metadados")
+    metadados["variaveis"][0]["unidade"] = "Habitantes"
+    mock_http.get(f"{BASE_AGREGADOS}/6579/metadados", json=metadados)
+
+    avisos = ibge.conferir_metadados(conn_teste, ibge.ler_indicador_ibge(conn_teste, "populacao_estimada"))
+
+    assert any("mudou" in aviso and "Habitantes" in aviso for aviso in avisos)
+
+
 def test_pausa_entre_chamadas(conn_teste, mock_http, pasta_fixtures, execucao_id, monkeypatch):
     gravar_localidades(conn_teste, execucao_id, {12: {1201: 22}, 31: {3101: 853}})
     for uf in (12, 31):
