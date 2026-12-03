@@ -6,7 +6,10 @@ import pytest
 
 from src.transformacao import limpeza, runner
 
-ARQUIVOS_COM_A_REGRA = ("10_silver/11_fato_indicador_municipal.sql",)
+ARQUIVOS_COM_A_REGRA = (
+    "10_silver/11_fato_indicador_municipal.sql",
+    "10_silver/12_fato_indicador_macro.sql",
+)
 
 
 @pytest.mark.parametrize(

@@ -555,6 +555,12 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
 
 Arquivo do fato municipal: `11_fato_indicador_municipal.sql` (itens 1 e 3 a 10, num único statement com CTEs). O `(agregado, variavel)` vem do join com `dim_indicador` filtrado por `escopo = 'municipal'`; por isso o 7060 fica de fora sem nenhum código fixo no SQL.
 
+Arquivo do fato macro: `12_fato_indicador_macro.sql` (itens 1, 3, 4 e 6 a 10, num único statement com CTEs; roda depois do 11_). Lê duas bronzes: `bronze.ibge_agregados` (IPCA) e `bronze.bcb_sgs` (Selic e dólar). Os códigos vêm do join com `dim_indicador` filtrado por `escopo = 'macro'` (`agregado`/`variavel` no IBGE, `serie_sgs` no BCB), sem nenhum código de fonte fixo no SQL.
+- **Dedup em dois níveis.** Primeiro a resposta mais recente de cada partição (IBGE: `agregado, variavel, localidades, periodos`; BCB: `serie_codigo, data_inicial, data_final`). Depois `DISTINCT ON (indicador, data)` pela coleta mais recente (`coletado_em DESC`, `id DESC`), o que resolve a sobreposição de janelas do BCB (§7): uma linha por data, com o valor da última coleta.
+- **Data fora de `dim_calendario`** é descartada e contada em `linhas_descartadas` (não quebra a FK).
+- **Valor ausente** (`-`, `...`, vazio) vira NULL, nunca zero; entra na contagem de nulos (item 10) por indicador macro (`dolar`, `ipca_12m`, `ipca_mensal`, `selic_meta`).
+- **Classificação do IPCA.** O filtro `315[7169]` (índice geral) é responsabilidade da coleta (§2.2); a silver não o reaplica.
+
 ---
 
 ## 5. Regras de transformação: silver → gold
