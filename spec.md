@@ -515,7 +515,7 @@ Os domínios (`gatilho`, `escopo`, `modo`, `status`, `camada`) são `CHECK` no b
 
 Arquivos em `src/transformacao/sql/10_silver/`, executados em ordem alfabética.
 
-**Como o runner executa (vale para todas as pastas de `sql/`).** `src/transformacao/runner.py` roda os `.sql` de uma pasta em ordem alfabética do nome, dentro de uma transação: ou a pasta inteira entra, ou nada entra, e o primeiro erro interrompe tudo com o nome do arquivo. Se quem chama já abriu uma transação, a pasta vira um savepoint dentro dela (é o que permite à gold e às checagens bloqueantes ficarem numa transação só, §5 e §11). CLI: `python -m src.transformacao.runner --ddl` ou `--pasta <nome>` (ex.: `10_silver`), com `--param chave=valor` repetível.
+**Como o runner executa (vale para todas as pastas de `sql/`).** `src/transformacao/runner.py` roda os `.sql` de uma pasta em ordem alfabética do nome, dentro de uma transação: ou a pasta inteira entra, ou nada entra, e o primeiro erro interrompe tudo com o nome do arquivo. Se quem chama já abriu uma transação, a pasta vira um savepoint dentro dela (é o que permite à gold e às checagens bloqueantes ficarem numa transação só, §5 e §11). CLI: `python -m src.transformacao.runner --ddl` ou `--pasta <nome>` (ex.: `10_silver`), com `--param chave=valor` repetível. `executar_pasta(conn, pasta, params, prefixo="")` aceita um prefixo de nome de arquivo; é assim que o pipeline roda só as checagens de uma camada em `90_qualidade/` (`silver_*`, depois `gold_*`).
 
 **Parâmetros do SQL.** O runner faz `SELECT set_config('radar.<chave>', valor, true)` antes do primeiro arquivo; o valor vale até o fim da transação. No SQL, leia com `current_setting('radar.<chave>', true)`, que devolve NULL quando o parâmetro não foi definido. O único parâmetro previsto é `radar.execucao_id` (uuid de `ops.execucao`), usado na contagem de nulos e nas checagens: `nullif(current_setting('radar.execucao_id', true), '')::uuid`. Nomes de parâmetro são `snake_case` sem acento.
 
@@ -668,6 +668,7 @@ Garantias:
 - **Silver:** upsert com `IS DISTINCT FROM`. Valor igual não é reescrito.
 - **Gold:** sempre reconstruída inteira após qualquer carga (são ~5,6 mil municípios e algumas centenas de meses, leva segundos), dentro de uma transação.
 - **`--full`:** ignora watermarks e busca tudo de novo. Útil depois de mudar regra de limpeza.
+- **Até a issue #33:** sem `--full` o pipeline também faz a carga completa; o `modo` fica registrado como `incremental`.
 - **Concorrência:** os dois workflows usam o mesmo `concurrency: group: pipeline` do GitHub Actions, então nunca rodam ao mesmo tempo.
 
 ---
@@ -803,6 +804,7 @@ Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no códi
 | `IBGE_PAUSA_SEGUNDOS` | não | `0.5` | Pausa entre chamadas |
 | `HTTP_TIMEOUT` | não | `120` | Timeout por requisição, em segundos |
 | `LOG_LEVEL` | não | `INFO` | |
+| `GITHUB_EVENT_NAME` | não (definida pelo GitHub Actions) | — | `schedule` → `ops.execucao.gatilho = 'agenda'`; qualquer outro valor ou ausente → `manual` |
 | `TEST_DB_URL` | só testes | — | Banco descartável para testes de SQL. Local: `postgresql://postgres@127.0.0.1:5433/radar_teste`, o Postgres 17 do `compose.yaml` (sem senha, só em `127.0.0.1`, dados em `tmpfs`). Nunca o banco de produção |
 
 `src/config.py` é o único lugar que lê essas variáveis. Ordem: variável de ambiente (o `.env` é carregado nela sem sobrescrever) → `st.secrets` (só quando o Streamlit já está carregado, ou seja, dentro do app) → padrão. Valor vazio conta como ausente. As opcionais viram constantes na importação; as obrigatórias são lidas só quando acessadas, porque cada ambiente tem só as suas, e a ausência gera `ErroConfiguracao` com o nome da variável, nunca com o valor. Logs de conexão mostram só `host:porta/banco`.
@@ -814,6 +816,16 @@ No Streamlit Community Cloud, o segredo vai em *App settings → Secrets* (§9.5
 ## 11. Qualidade de dados e observabilidade
 
 Cada execução cria um registro em `ops.execucao` e um por tabela em `ops.execucao_etapa` (início, fim, status, linhas por camada, nulos), conforme R9.
+
+**Registro de uma execução (`src/pipeline.py`).** A conexão do pipeline é aberta em `autocommit`: o `INSERT` em `ops.execucao` (`rodando`) e cada etapa são confirmados na hora, e cada indicador coletado fica na sua própria transação. Na bronze, o Python grava uma etapa por tabela (`ibge_localidades`, `ibge_agregados`, `bcb_sgs`) com as linhas inseridas, a duração e, em `detalhe`, as chamadas, os indicadores e os avisos de `/metadados`; e uma etapa `falha` por partição ou série que falhou, com `detalhe` = `<indicador>: <URL> (status=<n>): <mensagem>`. As etapas da silver e da gold (linhas, nulos, descartes) são gravadas pelos próprios `.sql`, com `radar.execucao_id`. Pasta de `sql/` que ainda não existe é pulada.
+
+| Status final | Quando | Código de saída |
+|---|---|---|
+| `sucesso` | nenhuma falha de coleta e nenhuma checagem bloqueante falhou | 0 |
+| `parcial` | alguma partição ou série falhou na coleta, ou alguma checagem bloqueante falhou | 0 (aviso no log) |
+| `falha` | exceção não tratada: grava `erro` (`<Tipo>: <mensagem>`, até 1.000 caracteres) e relança. Se a conexão caiu, tenta gravar numa conexão nova | 1 (o Actions fica vermelho) |
+
+Checagem bloqueante da **silver** que falha → a gold **não** é reconstruída (não se monta a gold sobre uma silver ruim) e a execução fica `parcial`. Banco fora do ar antes de abrir o registro → código 1, sem linha em `ops` (não há onde gravar).
 
 Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem_qualidade`:
 

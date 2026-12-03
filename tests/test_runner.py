@@ -49,6 +49,20 @@ def criar_pasta(tmp_path, arquivos: dict[str, str]):
 # --- unitários (sem banco) -----------------------------------------------------
 
 
+def test_prefixo_filtra_arquivos_da_pasta(tmp_path):
+    pasta = criar_pasta(
+        tmp_path,
+        {"silver_b.sql": "-- sb", "gold_a.sql": "-- ga", "silver_a.sql": "-- sa"},
+    )
+    conn = ConexaoFalsa()
+
+    resultados = runner.executar_pasta(conn, pasta, prefixo="silver_")
+
+    assert [r.arquivo for r in resultados] == ["silver_a.sql", "silver_b.sql"]
+    assert conn.scripts() == ["-- sa", "-- sb"]
+    assert runner.executar_pasta(ConexaoFalsa(), pasta, prefixo="bronze_") == []
+
+
 def test_executa_em_ordem_alfabetica(tmp_path):
     pasta = criar_pasta(
         tmp_path,

@@ -61,9 +61,13 @@ def resolver_pasta(pasta: str | Path) -> Path:
     return caminho
 
 
-def listar_arquivos(pasta: str | Path) -> list[Path]:
-    """Arquivos ``.sql`` da pasta (sem subpastas), em ordem alfabética do nome."""
-    return sorted(resolver_pasta(pasta).glob("*.sql"), key=lambda p: p.name)
+def listar_arquivos(pasta: str | Path, prefixo: str = "") -> list[Path]:
+    """Arquivos ``.sql`` da pasta (sem subpastas) cujo nome começa com ``prefixo``, em ordem alfabética.
+
+    ``prefixo`` separa as checagens de ``90_qualidade/`` por camada (``silver_``, ``gold_``).
+    """
+    arquivos = resolver_pasta(pasta).glob(f"{prefixo}*.sql")
+    return sorted(arquivos, key=lambda p: p.name)
 
 
 def aplicar_parametros(conn: psycopg.Connection, params: dict[str, object]) -> None:
@@ -81,16 +85,18 @@ def executar_pasta(
     conn: psycopg.Connection,
     pasta: str | Path,
     params: dict[str, object] | None = None,
+    prefixo: str = "",
 ) -> list[ResultadoArquivo]:
     """Roda os ``.sql`` da pasta em ordem alfabética, numa transação; para no primeiro erro.
 
+    Com ``prefixo``, só os arquivos cujo nome começa com ele (ex.: ``silver_`` em ``90_qualidade``).
     Levanta ``ErroExecucaoSql`` com o nome do arquivo que falhou. Nesse caso a
     transação (ou o savepoint) é desfeita e nenhum arquivo da pasta fica aplicado.
     """
-    arquivos = listar_arquivos(pasta)
+    arquivos = listar_arquivos(pasta, prefixo)
     nome_pasta = resolver_pasta(pasta).name
     if not arquivos:
-        log.warning("Nenhum arquivo .sql em %s", nome_pasta)
+        log.warning("Nenhum arquivo %s*.sql em %s", prefixo, nome_pasta)
         return []
 
     resultados: list[ResultadoArquivo] = []
