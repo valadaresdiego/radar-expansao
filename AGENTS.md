@@ -67,6 +67,13 @@ Tudo em português, `snake_case`, sem acento. Fonte oficial e tipos: `spec.md` �
 - Módulos e funções em `snake_case`; funções começam com verbo (`coletar_agregado`, `montar_url`).
 - Constantes e variáveis de ambiente em `MAIUSCULAS`, com prefixo da fonte quando houver (`IBGE_LIMITE_VALORES`).
 
+## Branches
+A `main` só recebe merges; o desenvolvimento acontece numa branch de trabalho.
+1. Antes da primeira edição, atualize a `main` e crie a branch a partir dela: `<tipo>/<issue>-<descricao-curta>` (`feat/12-coletor-sgs`), com o mesmo `<tipo>` dos commits.
+2. Commits vão para essa branch.
+3. Tarefa concluída e pedida pelo usuário: push da branch e pull request para a `main` (`gh pr create`), com a issue no corpo (`Closes #12`).
+4. Merge pelo PR (`gh pr merge --merge --delete-branch`) só com aprovação do usuário.
+
 ## Commits
 Formato `<tipo>(<escopo>): <descrição>`.
 - Tipo: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`.
