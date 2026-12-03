@@ -523,7 +523,10 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
 
 1. **Versão mais recente por partição.** De cada tabela bronze, usar só a resposta mais nova por chave de partição:
    `SELECT DISTINCT ON (agregado, variavel, localidades, periodos) ... ORDER BY ..., coletado_em DESC`.
-2. **Dimensões geográficas.** A resposta da API Localidades (`view=nivelado`) alimenta `dim_regiao` (`regiao-id`, `regiao-sigla`, `regiao-nome`), `dim_uf` e `dim_municipio`, com `SELECT DISTINCT` em cada nível.
+2. **Dimensões.** Arquivos `01_dim_calendario.sql` a `04_dim_municipio.sql`; a faixa `1x_` fica para os fatos.
+   - **Geográficas.** A resposta mais recente da API Localidades (`view=nivelado`), `ORDER BY coletado_em DESC, id DESC LIMIT 1` (o mesmo critério do coletor), alimenta `dim_regiao` (`regiao-id`, `regiao-sigla`, `regiao-nome`), `dim_uf` e `dim_municipio`, com `SELECT DISTINCT ON (<id>)` em cada nível. Linha que some da API **não** é apagada (os fatos dependem dela pela FK); a contagem do §11 detecta a divergência. Bronze vazia → nada a fazer.
+   - **Calendário.** `generate_series` de 2001-01-01 até 31/12 do ano seguinte ao atual; `nome_mes` vem de um array em português (não de `to_char(..., 'TMMonth')`, que depende do locale do servidor).
+   - **Etapa.** Cada arquivo faz o upsert do item 9 num CTE com `RETURNING (xmax = 0) AS inserida` e, com `radar.execucao_id` definido, grava em `ops.execucao_etapa` uma linha `silver / <tabela>` com `linhas_inseridas` e `linhas_atualizadas`.
 3. **Achatar o JSON do IBGE.** Cada linha vira uma combinação de localidade + período + valor:
    ```sql
    FROM b,
