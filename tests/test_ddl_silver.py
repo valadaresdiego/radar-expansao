@@ -43,6 +43,7 @@ COLUNAS_SILVER = {
         "variavel": "integer",
         "serie_sgs": "integer",
         "data_inicio_carga": "date",
+        "classificacao": "text",
     },
     "fato_indicador_municipal": {
         "municipio_id": "character",
@@ -94,6 +95,26 @@ def test_seed_tem_os_sete_indicadores_com_codigos_da_spec(conn_teste):
     for nome in ("selic_meta", "dolar"):
         assert str(por_nome[nome][5]) == "2019-01-01"
     assert all(l[6] is not None for l in linhas)
+
+
+def test_seed_guarda_a_classificacao_so_nos_dois_ipcas(conn_teste):
+    classificacoes = dict(
+        conn_teste.execute("SELECT indicador, classificacao FROM silver.dim_indicador").fetchall()
+    )
+    assert classificacoes["ipca_mensal"] == "315[7169]"
+    assert classificacoes["ipca_12m"] == "315[7169]"
+    assert all(v is None for k, v in classificacoes.items() if not k.startswith("ipca_"))
+
+
+def test_ddl_adiciona_classificacao_em_banco_existente(conn_teste):
+    conn_teste.execute("ALTER TABLE silver.dim_indicador DROP COLUMN classificacao")
+    runner.executar_pasta(conn_teste, runner.PASTA_DDL)
+    classificacoes = dict(
+        conn_teste.execute("SELECT indicador, classificacao FROM silver.dim_indicador").fetchall()
+    )
+    assert classificacoes["ipca_mensal"] == "315[7169]"
+    assert classificacoes["ipca_12m"] == "315[7169]"
+    assert classificacoes["pib"] is None
 
 
 @pytest.mark.parametrize("tabela", sorted(COLUNAS_SILVER))

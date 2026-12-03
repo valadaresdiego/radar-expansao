@@ -152,10 +152,25 @@ def test_url_municipal_igual_a_spec():
     )
 
 
-def test_url_ipca_tem_n1_e_classificacao_fixa():
-    _, parametros, url = ibge.montar_url(Particao(7060, 63, "N1[all]", None, "202609|202610"))
+def test_url_ipca_tem_n1_e_classificacao_da_particao():
+    _, parametros, url = ibge.montar_url(
+        Particao(7060, 63, "N1[all]", None, "202609|202610", classificacao="315[7169]")
+    )
     assert parametros == {"localidades": "N1[all]", "classificacao": "315[7169]"}
     assert url.endswith("/7060/periodos/202609|202610/variaveis/63?localidades=N1[all]&classificacao=315[7169]")
+
+
+def test_url_n1_sem_classificacao_nao_tem_o_parametro():
+    _, parametros, url = ibge.montar_url(Particao(7060, 63, "N1[all]", None, "202609|202610"))
+    assert parametros == {"localidades": "N1[all]"}
+    assert "classificacao" not in url
+    assert url.endswith("/variaveis/63?localidades=N1[all]")
+
+
+def test_ler_indicador_ibge_traz_a_classificacao(conn_teste):
+    assert ibge.ler_indicador_ibge(conn_teste, "ipca_mensal").classificacao == "315[7169]"
+    assert ibge.ler_indicador_ibge(conn_teste, "ipca_12m").classificacao == "315[7169]"
+    assert ibge.ler_indicador_ibge(conn_teste, "pib").classificacao is None
 
 
 def test_url_mesorregiao():
@@ -248,6 +263,20 @@ def test_ipca_uma_chamada_por_variavel_n1_com_classificacao(
     assert linhas_agregados(conn_teste) == [(7060, variavel, "N1[all]", None, None, "202609|202610")]
     parametros = conn_teste.execute("SELECT parametros FROM bronze.ibge_agregados").fetchone()[0]
     assert parametros == {"localidades": "N1[all]", "classificacao": "315[7169]"}
+
+
+def test_coletor_usa_a_classificacao_do_banco(conn_teste, mock_http, pasta_fixtures, execucao_id):
+    conn_teste.execute(
+        "UPDATE silver.dim_indicador SET classificacao = '315[7170]' WHERE indicador = 'ipca_mensal'"
+    )
+    mock_http.get(url_dados(7060, 63, "202609|202610", "N1[all]", "315[7170]"),
+                  body=corpo(pasta_fixtures, "ibge_7060_br"), content_type="application/json")
+
+    resultado = coletar(conn_teste, execucao_id, "ipca_mensal", ["202609", "202610"])
+
+    assert (resultado.inseridas, resultado.chamadas) == (1, 1)
+    parametros = conn_teste.execute("SELECT parametros FROM bronze.ibge_agregados").fetchone()[0]
+    assert parametros == {"localidades": "N1[all]", "classificacao": "315[7170]"}
 
 
 def test_500_na_particao_cheia_bissecta_os_periodos(conn_teste, mock_http, pasta_fixtures, execucao_id):

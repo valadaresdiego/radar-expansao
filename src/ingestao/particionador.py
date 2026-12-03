@@ -7,7 +7,9 @@ faz uma chamada por (agregado, variável, UF) e agrupa os períodos até
 
 Este módulo não guarda códigos do IBGE: agregado, variável e ``escopo`` vêm de
 quem chama, lidos de ``silver.dim_indicador`` (único lugar dos códigos; spec.md
-§2.2 e §13.3). O ``escopo`` distingue o caso macro (IPCA, N1 sem UF) do municipal.
+§2.2 e §13.3). O ``escopo`` distingue o caso macro (IPCA, N1 sem UF) do municipal; a
+``classificacao`` (filtro ``classificacao=`` da API) também vem de ``dim_indicador`` e só é
+repassada às partições macro.
 """
 
 from dataclasses import dataclass
@@ -31,6 +33,7 @@ class Particao:
     uf_id: int | None
     periodos: str
     mesorregiao_id: int | None = None  # preenchido só no fallback por mesorregião
+    classificacao: str | None = None  # filtro classificacao= da API; None = sem filtro
 
 
 def agrupar_periodos(
@@ -79,15 +82,22 @@ def planejar_particoes(
     limite: int = IBGE_LIMITE_VALORES,
     *,
     escopo: str,
+    classificacao: str | None = None,
 ) -> list[Particao]:
     """Partições de um (agregado, variável).
 
-    ``macro``: uma só, ``N1[all]``, todos os períodos, ``uf_id`` None.
-    ``municipal``: uma por (UF, grupo de períodos), em ordem de ``uf_id``.
+    ``macro``: uma só, ``N1[all]``, todos os períodos, ``uf_id`` None, com a ``classificacao``
+    recebida (``None`` = sem filtro).
+    ``municipal``: uma por (UF, grupo de períodos), em ordem de ``uf_id``; ignora ``classificacao``.
     Outro ``escopo`` levanta ``ValueError``.
     """
     if escopo == ESCOPO_MACRO:
-        return [Particao(agregado, variavel, LOCALIDADES_BRASIL, None, "|".join(periodos))]
+        return [
+            Particao(
+                agregado, variavel, LOCALIDADES_BRASIL, None, "|".join(periodos),
+                classificacao=classificacao,
+            )
+        ]
     if escopo != ESCOPO_MUNICIPAL:
         raise ValueError(f"Escopo {escopo!r} desconhecido (esperado 'municipal' ou 'macro').")
     particoes = []

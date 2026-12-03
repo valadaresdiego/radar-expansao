@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS silver.dim_indicador (
     serie_sgs         integer,
     data_inicio_carga date
 );
+-- Fora do CREATE para migrar bancos que já têm a tabela (issue #43).
+ALTER TABLE silver.dim_indicador ADD COLUMN IF NOT EXISTS classificacao text;
 
 CREATE TABLE IF NOT EXISTS silver.fato_indicador_municipal (
     municipio_id    char(7)       NOT NULL REFERENCES silver.dim_municipio (municipio_id),
@@ -77,6 +79,7 @@ COMMENT ON TABLE silver.fato_indicador_municipal IS 'Uma linha por município, a
 COMMENT ON TABLE silver.fato_indicador_macro IS 'Uma linha por indicador e data; indicadores mensais usam o dia 1 (spec.md §3.3, §4)';
 COMMENT ON COLUMN silver.dim_municipio.mesorregiao_id IS 'Usado no fallback do particionador (spec.md §6)';
 COMMENT ON COLUMN silver.dim_calendario.dia_util IS 'Segunda a sexta; feriados não são considerados';
+COMMENT ON COLUMN silver.dim_indicador.classificacao IS 'Filtro classificacao= da API Agregados (ex.: 315[7169]); NULL = sem filtro (spec.md §2.2, §3.3)';
 COMMENT ON COLUMN silver.dim_indicador.data_inicio_carga IS 'Início do histórico na carga completa (spec.md §7)';
 COMMENT ON COLUMN silver.fato_indicador_municipal.valor IS 'NULL quando a fonte traz -, ... etc.; nunca zero (spec.md §4 item 4)';
 COMMENT ON COLUMN silver.fato_indicador_municipal.data_referencia IS 'Coluna gerada: make_date(ano, 1, 1); FK para dim_calendario';
