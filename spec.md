@@ -478,15 +478,44 @@ Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_
 | status | text | `rodando` / `sucesso` / `parcial` / `falha` |
 | erro | text NULL | |
 
-**`ops.execucao_etapa`**: `execucao_id`, `camada` (`bronze`/`silver`/`gold`), `tabela`, `linhas_inseridas`, `linhas_atualizadas`, `nulos jsonb` (ex.: `{"populacao": 1}`), `duracao_ms`.
+**`ops.execucao_etapa`** — uma linha por tabela (ou por partição de coleta) processada numa execução
+| Coluna | Tipo | Nota |
+|---|---|---|
+| id | bigserial PK | |
+| execucao_id | uuid FK → ops.execucao | |
+| camada | text | `bronze` / `silver` / `gold` |
+| tabela | text | ex.: `ibge_agregados`, `fato_indicador_municipal` |
+| status | text | `sucesso` / `falha` |
+| linhas_inseridas, linhas_atualizadas | integer | default 0 |
+| linhas_descartadas | integer | default 0; ex.: município fora de `dim_municipio` (§4 item 5) |
+| nulos | jsonb NULL | nulos por indicador, ex.: `{"populacao_estimada": 1}` (§4 item 10) |
+| duracao_ms | integer NULL | |
+| detalhe | text NULL | na falha de coleta, a URL e a mensagem de erro (§6.3) |
+| registrado_em | timestamptz | default `now()` |
 
-**`ops.checagem_qualidade`**: `execucao_id`, `checagem`, `bloqueante boolean`, `passou boolean`, `detalhe text`.
+**`ops.checagem_qualidade`** — uma linha por checagem e execução (§11)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| id | bigserial PK | |
+| execucao_id | uuid FK → ops.execucao | |
+| camada | text | `bronze` / `silver` / `gold` (a validação por partição do §6.4 é `bronze`) |
+| checagem | text | nome curto da regra |
+| bloqueante | boolean | |
+| passou | boolean | |
+| detalhe | text NULL | |
+| registrado_em | timestamptz | default `now()` |
+
+Os domínios (`gatilho`, `escopo`, `modo`, `status`, `camada`) são `CHECK` no banco. Coluna nova numa tabela que já existe entra com `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, porque o `CREATE TABLE IF NOT EXISTS` não altera tabela existente.
 
 ---
 
 ## 4. Regras de transformação: bronze → silver
 
 Arquivos em `src/transformacao/sql/10_silver/`, executados em ordem alfabética.
+
+**Como o runner executa (vale para todas as pastas de `sql/`).** `src/transformacao/runner.py` roda os `.sql` de uma pasta em ordem alfabética do nome, dentro de uma transação: ou a pasta inteira entra, ou nada entra, e o primeiro erro interrompe tudo com o nome do arquivo. Se quem chama já abriu uma transação, a pasta vira um savepoint dentro dela (é o que permite à gold e às checagens bloqueantes ficarem numa transação só, §5 e §11). CLI: `python -m src.transformacao.runner --ddl` ou `--pasta <nome>` (ex.: `10_silver`), com `--param chave=valor` repetível.
+
+**Parâmetros do SQL.** O runner faz `SELECT set_config('radar.<chave>', valor, true)` antes do primeiro arquivo; o valor vale até o fim da transação. No SQL, leia com `current_setting('radar.<chave>', true)`, que devolve NULL quando o parâmetro não foi definido. O único parâmetro previsto é `radar.execucao_id` (uuid de `ops.execucao`), usado na contagem de nulos e nas checagens: `nullif(current_setting('radar.execucao_id', true), '')::uuid`. Nomes de parâmetro são `snake_case` sem acento.
 
 Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `dim_uf`, `dim_municipio`) e depois fatos, para as FKs sempre encontrarem a dimensão.
 
