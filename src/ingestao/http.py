@@ -1,0 +1,117 @@
+"""Cliente HTTP único do projeto (AGENTS.md regra 6; spec.md §6.3).
+
+Toda chamada às APIs passa por ``obter_json``: sessão com retry, timeout e
+exceção própria (``ErroColeta``) para o chamador registrar em ``ops`` e seguir.
+
+Retry (``urllib3.Retry``): 3 tentativas, só ``GET``, só 429/502/503/504. O
+HTTP 500 **não** é repetido: no IBGE ele sinaliza partição grande demais e é
+determinístico; quem chama bissecta a partição (spec.md §6.1).
+
+Backoff: o urllib3 2.x dorme ``backoff_factor * 2**(n-1)`` e não dorme antes da
+primeira repetição. Com ``backoff_factor=1`` as esperas são 0, 2 e 4 s.
+"""
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+from src import config
+
+logger = logging.getLogger(__name__)
+
+TENTATIVAS = 3
+BACKOFF_FATOR = 1.0
+STATUS_REPETIVEIS = (429, 502, 503, 504)
+TAMANHO_MAX_MENSAGEM = 300
+
+
+class ErroColeta(Exception):
+    """Falha ao coletar uma URL. ``status`` é ``None`` em timeout e erro de conexão."""
+
+    def __init__(self, url: str, status: int | None, mensagem: str):
+        self.url = url
+        self.status = status
+        self.mensagem = mensagem
+        super().__init__(f"{url} (status={status}): {mensagem}")
+
+
+@dataclass(frozen=True)
+class RespostaJson:
+    url: str
+    http_status: int
+    json: Any
+    corpo: bytes
+    duracao_segundos: float
+
+
+def calcular_hash(corpo: bytes) -> str:
+    """SHA-256 em hexadecimal (``payload_hash`` da bronze)."""
+    return hashlib.sha256(corpo).hexdigest()
+
+
+def criar_sessao(backoff_fator: float = BACKOFF_FATOR) -> requests.Session:
+    """Sessão com retry. Nos testes, ``backoff_fator=0`` zera a espera."""
+    retry = Retry(
+        total=TENTATIVAS,
+        backoff_factor=backoff_fator,
+        status_forcelist=STATUS_REPETIVEIS,
+        allowed_methods=frozenset({"GET"}),
+        raise_on_status=False,
+    )
+    sessao = requests.Session()
+    adaptador = HTTPAdapter(max_retries=retry)
+    sessao.mount("https://", adaptador)
+    sessao.mount("http://", adaptador)
+    return sessao
+
+
+def extrair_mensagem(resposta: requests.Response) -> str:
+    """Mensagem de erro da API (corpo da resposta), truncada; cai no motivo HTTP."""
+    texto = (resposta.text or "").strip()
+    if not texto:
+        texto = resposta.reason or "sem mensagem"
+    return texto[:TAMANHO_MAX_MENSAGEM]
+
+
+def obter_json(
+    url: str,
+    params: dict[str, Any] | None = None,
+    *,
+    sessao: requests.Session | None = None,
+    timeout: float | None = None,
+) -> RespostaJson:
+    """GET que devolve o JSON; qualquer falha vira ``ErroColeta``."""
+    sessao = sessao or criar_sessao()
+    timeout = config.HTTP_TIMEOUT if timeout is None else timeout
+    inicio = time.monotonic()
+    try:
+        resposta = sessao.get(url, params=params, timeout=timeout)
+        resposta.raise_for_status()
+        dados = resposta.json()
+    except requests.HTTPError as erro:
+        r = erro.response
+        status = r.status_code if r is not None else None
+        mensagem = extrair_mensagem(r) if r is not None else str(erro)
+        raise ErroColeta(url, status, mensagem) from erro
+    except requests.Timeout as erro:
+        raise ErroColeta(url, None, f"Timeout após {timeout} s") from erro
+    except requests.ConnectionError as erro:
+        raise ErroColeta(url, None, f"Falha de conexão: {type(erro).__name__}") from erro
+    except requests.RequestException as erro:  # inclui JSON inválido e RetryError
+        status = resposta.status_code if "resposta" in locals() else None
+        raise ErroColeta(url, status, f"{type(erro).__name__}: {erro}"[:TAMANHO_MAX_MENSAGEM]) from erro
+    duracao = time.monotonic() - inicio
+    logger.info("GET %s -> %s em %.2f s", resposta.url, resposta.status_code, duracao)
+    return RespostaJson(
+        url=resposta.url,
+        http_status=resposta.status_code,
+        json=dados,
+        corpo=resposta.content,
+        duracao_segundos=duracao,
+    )

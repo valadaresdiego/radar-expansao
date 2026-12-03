@@ -624,7 +624,7 @@ A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o s
 | 6579, MG (853 municípios), 22 períodos | ~18,8 mil | 200 em 1,8 s |
 | 5938, MG, 22 períodos | ~18,8 mil | 200 em **24 s** |
 
-O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**: devolve um 500 genérico. Por isso o coletor trabalha bem abaixo do teto e trata 500 como "partição grande demais" depois de esgotar os retries.
+O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**: devolve um 500 genérico. Por isso o coletor trabalha bem abaixo do teto e trata o 500 como "partição grande demais". O 500 **não é repetido** (§6.3): para uma partição grande ele é determinístico, e cada nova tentativa custaria até ~20 s.
 
 ### 6.2 Estratégia de divisão (`src/ingestao/particionador.py`)
 1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
@@ -633,11 +633,11 @@ O teto fica entre ~56 mil e ~100 mil valores, e a API **não diz que estourou**:
 4. **Carga completa** = 1 (Localidades) + 27 × 3 tabelas municipais + 2 (IPCA) = **84 chamadas**.
 
 ### 6.3 Resiliência (`src/ingestao/http.py`)
-- `requests.Session` com `urllib3.Retry`: 3 tentativas, backoff exponencial (1 s, 2 s, 4 s), para 429, 502, 503 e 504.
+- `requests.Session` com `urllib3.Retry`: 3 tentativas, backoff exponencial (`backoff_factor=1`; no urllib3 2.x a primeira repetição é imediata e as seguintes esperam 2 s e 4 s), só em `GET`, só para 429, 502, 503 e 504. O **500 não entra na lista e não é repetido**: ele vira `ErroColeta(status=500)` na hora e a bisseção abaixo cuida da partição.
 - Cada chamada fica dentro de `try/except` (`requests.Timeout`, `requests.ConnectionError`, `requests.HTTPError`). O erro é registrado em `ops.execucao_etapa` com a URL e a mensagem, e nunca derruba o pipeline inteiro.
 - Timeout de `HTTP_TIMEOUT` segundos (padrão **120**, porque o PIB de MG leva ~24 s).
 - Pausa de `IBGE_PAUSA_SEGUNDOS` (padrão 0,5 s) entre chamadas; execução sequencial.
-- **HTTP 500 ou timeout persistente → bisseção:** divide a lista de períodos ao meio e tenta cada metade. Se um único período ainda falhar, divide a UF por mesorregião (`N6[N7[{mesorregiao_id}]]`, IDs vindos de `silver.dim_municipio`).
+- **`ErroColeta` com status 500 ou timeout → bisseção** (feita por quem chama, o coletor do IBGE com o particionador): divide a lista de períodos ao meio e tenta cada metade. Se um único período ainda falhar, divide a UF por mesorregião (`N6[N7[{mesorregiao_id}]]`, IDs vindos de `silver.dim_municipio`).
 - Partição que falha mesmo assim: registra em `ops.execucao_etapa`, segue com as demais e a execução termina como `parcial`.
 
 ### 6.4 Validação por partição
