@@ -443,9 +443,9 @@ Notas de `gold.ranking_expansao`: sem coluna `vertical` (na v1 só existe `acade
 | Coluna | Tipo | Nota |
 |---|---|---|
 | mes | date PK | dia 1 (`dim_calendario.inicio_mes`) |
-| selic_meta | numeric | último valor do mês |
-| dolar_fim_mes | numeric | último dia útil do mês (série 10813) |
-| dolar_media | numeric | média do mês |
+| selic_meta | numeric | último valor não nulo do mês |
+| dolar_fim_mes | numeric | último dia útil do mês com cotação (série 10813) |
+| dolar_media | numeric | média das cotações não nulas do mês |
 | ipca_mensal | numeric | IBGE 7060/63 |
 | ipca_12m | numeric | IBGE 7060/2265 |
 
@@ -626,7 +626,7 @@ A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o s
 **Veredito** (PRD §8): ≥ 2 favoráveis e 0 desfavoráveis → `Expandir agora`; ≥ 2 desfavoráveis → `Esperar`; demais → `Expandir com cautela`.
 
 ### 5.7 Contexto macro mensal
-`gold.contexto_macro` agrega `silver.fato_indicador_macro` por `dim_calendario.inicio_mes`: Selic = último valor do mês, dólar = último dia útil e média do mês, IPCA mensal e 12 meses = valor do mês. Mantém todo o histórico carregado (desde 2019 para Selic e dólar, desde 2020 para IPCA); o dashboard mostra os últimos 24 meses. O mês corrente aparece com o IPCA nulo até o IBGE divulgar o índice (por volta do dia 10 do mês seguinte).
+`gold.contexto_macro` agrega `silver.fato_indicador_macro` por `dim_calendario.inicio_mes`: Selic = último valor do mês, dólar = último dia útil e média do mês, IPCA mensal e 12 meses = valor do mês. Mantém todo o histórico carregado (desde 2019 para Selic e dólar, desde 2020 para IPCA); o dashboard mostra os últimos 24 meses. O mês corrente aparece com o IPCA nulo até o IBGE divulgar o índice (por volta do dia 10 do mês seguinte). A tabela tem uma linha por mês, sem buracos, do primeiro mês com dado macro até o mês corrente (`date_trunc('month', current_date)`; nenhum ano fixo); mês sem valor numa coluna fica `NULL`, nunca zero; sem fatos macro, fica vazia. Arquivo: `20_gold/03_contexto_macro.sql` (`TRUNCATE` + `INSERT`); com `radar.execucao_id`, grava `gold / contexto_macro` em `ops.execucao_etapa`, com `linhas_inseridas` e `nulos` por coluna.
 
 ---
 
