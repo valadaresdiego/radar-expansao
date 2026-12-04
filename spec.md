@@ -630,7 +630,14 @@ Base: `silver.fato_indicador_macro`. "Valor base" = último valor com `data ≤ 
 
 A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o sinal. Calibrar com o histórico (§14).
 
-**Veredito** (PRD §8): ≥ 2 favoráveis e 0 desfavoráveis → `Expandir agora`; ≥ 2 desfavoráveis → `Esperar`; demais → `Expandir com cautela`.
+Regras de cálculo (`20_gold/04_termometro.sql`):
+- Data atual = maior data com valor não nulo; valor base = último valor não nulo com `data ≤ data_atual − intervalo` (a base que cai num fim de semana pega a sexta anterior). Selic usa o indicador `selic_meta`.
+- A comparação usa a variação em `numeric` exato, sem arredondar, com limites inclusivos. `variacao` guarda o valor exato; o texto da `regra` mostra a variação truncada (em direção a zero) em 2 casas, para o número exibido nunca atingir um limite que o sinal não atingiu.
+- `regra` é texto pronto para a tela, em pt-BR com vírgula decimal: `Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)`. Verbos `Caiu`/`Subiu`; variação exatamente zero: `Ficou estável (0,00 p.p.) em 12 meses (…)`.
+- Sem dado (indicador sem valor, ou sem valor na data base): a linha continua existindo (sempre 3 sinais), com `sinal` NULL e `regra` = `Sem dado: …`; `variacao` e `unidade_variacao` ficam NULL. Esse sinal não conta como favorável nem desfavorável.
+- Os limiares ficam num `VALUES` no topo do SQL (único lugar da calibração).
+
+**Veredito** (PRD §8): ≥ 2 favoráveis e 0 desfavoráveis → `Expandir agora`; ≥ 2 desfavoráveis → `Esperar`; demais → `Expandir com cautela`. A `data_referencia` do veredito é a maior `data_referencia` dos sinais (`current_date` se nenhum sinal tem dado, pois é PK). Sempre 1 linha.
 
 ### 5.7 Contexto macro mensal
 `gold.contexto_macro` agrega `silver.fato_indicador_macro` por `dim_calendario.inicio_mes`: Selic = último valor do mês, dólar = último dia útil e média do mês, IPCA mensal e 12 meses = valor do mês. Mantém todo o histórico carregado (desde 2019 para Selic e dólar, desde 2020 para IPCA); o dashboard mostra os últimos 24 meses. O mês corrente aparece com o IPCA nulo até o IBGE divulgar o índice (por volta do dia 10 do mês seguinte). A tabela tem uma linha por mês, sem buracos, do primeiro mês com dado macro até o mês corrente (`date_trunc('month', current_date)`; nenhum ano fixo); mês sem valor numa coluna fica `NULL`, nunca zero; sem fatos macro, fica vazia. Arquivo: `20_gold/03_contexto_macro.sql` (`TRUNCATE` + `INSERT`); com `radar.execucao_id`, grava `gold / contexto_macro` em `ops.execucao_etapa`, com `linhas_inseridas` e `nulos` por coluna.
