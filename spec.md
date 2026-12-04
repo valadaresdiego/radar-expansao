@@ -549,6 +549,7 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
    - Agregados municipais (6579, 4709, 5938): `ano = periodo::smallint` → `fato_indicador_municipal`.
    - IPCA (7060): `data = to_date(periodo, 'YYYYMM')` (dia 1 do mês) → `fato_indicador_macro`. A localidade é `1` (Brasil) e não vira chave.
 4. **Limpar valores.** Qualquer texto que não case com `^-?\d+(\.\d+)?$` vira **NULL, nunca zero**. Isso cobre os símbolos do IBGE: `-`, `..`, `...`, `X` e vazio. No IBGE, `-` significa "zero absoluto", mas população ou PIB municipal iguais a zero não existem, então NULL é o tratamento correto para estes indicadores. Caso real hoje: Boa Esperança do Norte (MT) vem com `"2024": "..."` na tabela 6579. O IPCA pode ser negativo (ex.: `-0.32` em 2026-08); a regex aceita o sinal.
+   - **PIB negativo vira NULL** (issue #67). O IBGE publica PIB municipal negativo em casos raros: Guamaré (RN, 2404507) tem −19.046 mil reais em 2012 na tabela 5938. Silver e gold não aceitam PIB negativo, então `pib < 0` vira NULL no `11_fato_indicador_municipal.sql` e entra na contagem de nulos (item 10). A bronze guarda o valor original. Só o PIB tem essa regra; o IPCA negativo é legítimo e a população nunca vem negativa.
 5. **Códigos padronizados.** Município: `lpad(id, 7, '0')::char(7)`. UF e região: `smallint` com os mesmos IDs do IBGE em todas as tabelas. Linhas cujo município não existe em `dim_municipio` são descartadas, contadas e registradas em `ops.execucao_etapa.linhas_descartadas` (não quebram a FK). A contagem é feita depois da deduplicação do item 8, ou seja, uma por chave `(municipio_id, ano, indicador)`.
 6. **Indicador de cada linha.** (agregado, variável) → `indicador` pelo seed de `dim_indicador`: 6579/9324 → `populacao_estimada`; 4709/93 → `populacao_censo`; 5938/37 → `pib`; 7060/63 → `ipca_mensal`; 7060/2265 → `ipca_12m`.
 7. **BCB.** `to_date(data, 'DD/MM/YYYY')`; `valor` passa pela mesma regra do item 4 e vira `numeric`. Série 432 → `selic_meta`; 10813 → `dolar`.
@@ -912,7 +913,7 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | `ufs_27`, `regioes_5` | sim | `count(dim_uf) = 27`, `count(dim_regiao) = 5` |
 | `codigos_coerentes` | sim | os dois `left(...)` do quadro acima |
 | `pk_sem_duplicata` | sim | `count(*) = count(DISTINCT chave)` nas 5 dimensões e nos 2 fatos |
-| `valor_positivo` | sim | nenhum `valor <= 0` em `populacao_*` e `pib` (NULL é ignorado) |
+| `valor_positivo` | sim | nenhum `valor <= 0` em `populacao_*` e `pib` (NULL é ignorado; PIB negativo da fonte já chega NULL, §4 item 4) |
 | `calendario_cobre_fatos` | sim | `min(dim_calendario.data) <= 2001-01-01` e `max(data)` ≥ maior data dos fatos (`data_referencia` e `data`) |
 | `cobertura_populacao` | não | municípios com `populacao_estimada` não nula no último ano ≥ 99,9% de `dim_municipio` |
 | `serie_bcb_sem_lacuna` | não | para cada indicador diário com `serie_sgs` em `dim_indicador`: entre observações consecutivas (e entre a última e hoje) nunca mais de 5 dias úteis de `dim_calendario.dia_util` sem dado, nos últimos 12 meses até `current_date` |

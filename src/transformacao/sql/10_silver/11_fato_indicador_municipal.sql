@@ -4,6 +4,7 @@
 -- 3. Achata payload -> resultados -> series -> serie: uma linha por localidade + período + valor.
 -- 4. Texto fora de ^-?\d+(\.\d+)?$ (-, .., ..., X, vazio) vira NULL, nunca zero.
 --    A mesma regex está espelhada em src/transformacao/limpeza.py (tests/test_limpeza.py confere).
+-- 4b. PIB negativo vira NULL (conta nos nulos do item 10).
 -- 5. municipio_id = lpad(id, 7, '0'). Município fora de dim_municipio é descartado e contado.
 -- 6. (agregado, variavel) -> indicador pelo join com dim_indicador (escopo municipal; o 7060 fica de fora).
 -- 8. DISTINCT ON (municipio_id, ano, indicador): partições sobrepostas (carga completa x incremental,
@@ -48,7 +49,12 @@ unicos AS (
     ORDER BY municipio_id, ano, indicador, coletado_em DESC, bronze_id DESC
 ),
 validos AS (
-    SELECT municipio_id, ano, indicador, valor FROM unicos WHERE municipio_existe
+    -- 4b. PIB < 0 vira NULL (issue #67): o IBGE publica PIB municipal negativo em casos raros
+    --     (Guamaré/RN, 2012); silver e gold não aceitam PIB negativo. A bronze guarda o original.
+    SELECT municipio_id, ano, indicador,
+           CASE WHEN indicador = 'pib' AND valor < 0 THEN NULL ELSE valor END AS valor
+    FROM unicos
+    WHERE municipio_existe
 ),
 upsert AS (
     INSERT INTO silver.fato_indicador_municipal AS f (municipio_id, ano, indicador, valor)

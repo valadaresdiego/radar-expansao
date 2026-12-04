@@ -131,6 +131,34 @@ def test_simbolos_do_ibge_viram_nulo(conn_teste, pop_mg, carregado):
     assert etapa(conn_teste, segunda) == (0, 3, 0, nulos(estimada=4))
 
 
+def test_pib_negativo_vira_nulo_e_entra_na_contagem(conn_teste, pib_mg, carregado):
+    # Caso real: Guamaré (RN) tem PIB de -19046 mil reais em 2012 na 5938 (issue #67).
+    revisada = copy.deepcopy(pib_mg)
+    negativo, positivo = series(revisada)[:2]
+    negativo["serie"]["2023"] = "-19046"
+    gravar_agregado(conn_teste, revisada, 5938, 37, uf_id=31)  # mesma partição, versão mais nova
+
+    segunda = nova_execucao(conn_teste)
+    executar(conn_teste, segunda)
+
+    assert valor(conn_teste, negativo["localidade"]["id"], 2023, "pib") is None
+    assert valor(conn_teste, positivo["localidade"]["id"], 2023, "pib") == int(positivo["serie"]["2023"])
+    assert contar(conn_teste, "indicador = 'pib' AND valor < 0") == 0
+    assert etapa(conn_teste, segunda) == (0, 1, 0, nulos(estimada=1, pib=1))
+
+
+def test_valor_negativo_so_vira_nulo_no_pib(conn_teste, pop_mg, carregado):
+    # A regra é só do PIB: população negativa chega à silver e a checagem valor_positivo a barra.
+    revisada = copy.deepcopy(pop_mg)
+    alvo = series(revisada)[0]
+    alvo["serie"]["2024"] = "-5"
+    gravar_agregado(conn_teste, revisada, 6579, 9324, uf_id=31)
+
+    executar(conn_teste, nova_execucao(conn_teste))
+
+    assert valor(conn_teste, alvo["localidade"]["id"], 2024, "populacao_estimada") == -5
+
+
 def test_revisao_da_fonte_conta_como_atualizacao(conn_teste, pop_mg, carregado):
     revisada = copy.deepcopy(pop_mg)
     series(revisada)[0]["serie"]["2026"] = "7000"
