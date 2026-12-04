@@ -631,10 +631,16 @@ Base: `silver.fato_indicador_macro`. "Valor base" = último valor com `data ≤ 
 | Indicador | Origem | Comparação | Favorável | Desfavorável | Neutro |
 |---|---|---|---|---|---|
 | `selic` | BCB 432 | atual − 12 meses antes (p.p.) | ≤ −0,50 | ≥ +0,50 | entre os dois |
-| `ipca_12m` | IBGE 7060/2265 | atual − 3 meses antes (p.p.) | ≤ −0,10 | ≥ +0,10 | entre os dois |
+| `ipca_12m` | IBGE 7060/2265 | atual − 3 meses antes (p.p.) | ≤ −0,25 | ≥ +0,25 | entre os dois |
 | `dolar` | BCB 10813 | (atual / 12 meses antes − 1) × 100 | ≤ −5% | ≥ +10% | entre os dois |
 
-A zona neutra de ±0,10 p.p. no IPCA evita que oscilações mínimas troquem o sinal. Calibrar com o histórico (§14).
+A zona neutra de ±0,25 p.p. no IPCA evita que oscilações mínimas troquem o sinal.
+
+**Calibração (issue #23, `analise/calibracao_termometro.sql`, silver de 2026-12-04: Selic e dólar desde 2019-01, IPCA desde 2020-01).** Recalculando os 3 sinais e o veredito no fim de cada mês, com a regra acima:
+- **Selic ±0,5 p.p.: mantido.** Em 84 meses de sinal, 46% favorável, 51% desfavorável e só 2% neutro; a Selic se move em passos de 0,25 p.p. e o comparativo é de 12 meses, então a faixa quase nunca decide (±0,25 daria 0% neutro, ±1,0 daria 12%). Os episódios saem certos: favorável de 2020-01 a 2021-04 (queda até a mínima de 2%, de 2020-08 a 2021-02, e ainda favorável nos dois meses seguintes à primeira alta, por causa da base de 12 meses), desfavorável de 2021-05 a 2023-07 (ciclo de alta de 2% para 13,75%) e de 2024-12 a 2026-03 (alta até 15%). A defasagem é de 12 meses por construção: a Selic parada num patamar alto continua desfavorável até a base sair do ciclo de alta.
+- **Dólar −5%/+10%: mantido.** 29% favorável, 44% neutro, 27% desfavorável. O choque de 2020 (+17% a +44% em 12 meses, até +43,6% em 2020-10) e o de 2024-25 (+14% a +28%, de 2024-06 a 2025-03, exceto 2024-09) saem desfavoráveis; a valorização do real de 2022 (−16,8% em 2022-03) e a de 2025-26 (de −6,8% a −11,9%) saem favoráveis. A assimetria é intencional (equipamento importado: a alta pesa mais que a queda ajuda). Alternativas pioram: −10% deixaria só 8% dos meses favoráveis; +5% deixaria 38% desfavoráveis.
+- **IPCA ±0,10 p.p. → ±0,25 p.p.: ajustado.** Com ±0,10, só 6% dos meses ficavam neutros (a mediana de |variação| em 3 meses é 0,64 p.p. e o 10º percentil é 0,18), ou seja, a faixa não filtrava ruído e o sinal virava "subiu ou caiu"; o sinal trocava direto de favorável para desfavorável (ou o inverso) 8 vezes, contra 2 com ±0,25 (27% neutro). O efeito no veredito é pequeno: de 2020-12 a 2026-12, "Expandir agora" vai de 9 para 8 meses e "Esperar" fica em 22. ±0,25 também deixa neutros meses em que a inflação estava alta e só oscilou para baixo (por exemplo 2021-12 e 2022-02, com IPCA entre 10,1% e 10,5%).
+- **Limitações conhecidas, fora do escopo desta calibração.** O sinal olha a variação, não o nível: com IPCA de 10,4% em 2022-01 (−0,29 p.p. em 3 meses) o sinal é favorável. A janela de 12 meses da Selic atrasa a virada do ciclo. O IPCA do mês só existe depois do dia 10 do mês seguinte, então a leitura de fim de mês na análise é um pouco otimista quanto à disponibilidade.
 
 Regras de cálculo (`20_gold/04_termometro.sql`):
 - Data atual = maior data com valor não nulo; valor base = último valor não nulo com `data ≤ data_atual − intervalo` (a base que cai num fim de semana pega a sexta anterior). Selic usa o indicador `selic_meta`.
@@ -772,6 +778,7 @@ radar-expansao/
 │   ├── transformacao/
 │   │   ├── runner.py           # executa os .sql em ordem
 │   │   ├── limpeza.py          # espelho em Python da regex de limpeza do SQL (só para teste)
+│   │   ├── analise/            # SQL de análise, NÃO executado pelo runner (calibracao_termometro.sql, #23)
 │   │   └── sql/
 │   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking
 │   │       ├── 10_silver/
@@ -972,8 +979,9 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 ## 14. Questões em aberto
 | Questão | Quem responde | Bloqueia? |
 |---|---|---|
-| Os limiares do termômetro (±0,5 p.p. Selic, ±0,10 p.p. IPCA, −5%/+10% dólar) fazem sentido no histórico desde 2019? | Dados (calibrar na fase 2) | Não |
 | A faixa 100–500 mil é a certa? Capitais devem ser excluídas mesmo dentro da faixa? | Cliente | Não |
 | Os pesos 30/30/25/15 refletem a estratégia da rede? | Cliente + consultoria | Não |
+
+Resolvidas por calibração (issue #23, §5.6): os limiares do termômetro foram conferidos no histórico desde 2019; Selic ±0,5 p.p. e dólar −5%/+10% mantidos, IPCA ajustado de ±0,10 para ±0,25 p.p.
 
 Resolvidas por esta spec (eram bloqueantes no PRD §13): tabelas e séries exatas (§2, ADR-5), método do crescimento populacional (§5.2, ADR-4), onde o pipeline roda (§9.4, ADR-1) e onde o dashboard é hospedado (§9.5, ADR-6, exigência do desafio).

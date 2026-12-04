@@ -23,13 +23,14 @@ TRUNCATE gold.termometro_sinal, gold.termometro_veredito;
 WITH parametros AS (
     SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
 ),
--- Limiares: único lugar a mexer na calibração (spec.md §5.6, §14).
+-- Limiares: único lugar a mexer na calibração (spec.md §5.6, §14). Calibrados com o histórico desde
+-- 2019 (issue #23, src/transformacao/analise/calibracao_termometro.sql): IPCA passou de ±0,10 para ±0,25.
 -- indicador = nome do sinal; indicador_fonte = nome em silver.dim_indicador;
 -- comparacao: 'dif' (p.p.) ou 'pct' (%); meses = intervalo da base.
 limiares (indicador, indicador_fonte, comparacao, meses, unidade, limite_favoravel, limite_desfavoravel) AS (
     VALUES
         ('selic',    'selic_meta', 'dif', 12, 'p.p.', -0.50::numeric,  0.50::numeric),
-        ('ipca_12m', 'ipca_12m',   'dif',  3, 'p.p.', -0.10::numeric,  0.10::numeric),
+        ('ipca_12m', 'ipca_12m',   'dif',  3, 'p.p.', -0.25::numeric,  0.25::numeric),
         ('dolar',    'dolar',      'pct', 12, '%',    -5::numeric,    10::numeric)
 ),
 atual AS (

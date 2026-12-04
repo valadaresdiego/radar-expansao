@@ -104,7 +104,7 @@ Indicadores nacionais, avaliados em separado do ranking. Cada um recebe um sinal
 | Indicador | Fonte | Regra (hipótese inicial, calibrar no spec) | Por que importa para a academia |
 |---|---|---|---|
 | Selic meta | BCB/SGS | Caiu ≥ 0,5 p.p. em 12 meses: favorável. Subiu ≥ 0,5 p.p.: desfavorável. Entre os dois: neutro. | Custo de financiar obra e equipamentos e de alavancar a expansão. |
-| IPCA acumulado em 12 meses | IBGE (tabela 7060) | Caiu ≥ 0,10 p.p. em relação a 3 meses atrás: favorável. Subiu ≥ 0,10 p.p.: desfavorável. Entre os dois: neutro. | Inflação alta corrói a renda do aluno e pressiona custos (energia, aluguel, folha). |
+| IPCA acumulado em 12 meses | IBGE (tabela 7060) | Caiu ≥ 0,25 p.p. em relação a 3 meses atrás: favorável. Subiu ≥ 0,25 p.p.: desfavorável. Entre os dois: neutro. | Inflação alta corrói a renda do aluno e pressiona custos (energia, aluguel, folha). |
 | Dólar (câmbio livre) | BCB/SGS 10813 | Variação em 12 meses ≤ −5%: favorável. ≥ +10%: desfavorável. Entre os dois: neutro. | Esteiras, bikes e aparelhos de musculação têm forte componente importado. |
 
 **Leitura consolidada:**
@@ -205,7 +205,7 @@ O dashboard mostra o veredito, os três sinais e o gráfico dos últimos 24 mese
 |---|---|---|
 | A faixa padrão de 100 a 500 mil habitantes é a certa para o modelo de unidade da rede? Capitais devem ser excluídas? | Cliente | Não. O padrão pode ser ajustado depois. |
 | Os pesos 30/30/25/15 refletem a estratégia da rede intermediária? | Cliente + consultoria | Não. Ajustável, e R11 permite testar. |
-| Os limiares do termômetro (0,5 p.p. de Selic, 0,10 p.p. de IPCA, −5% e +10% de dólar) são razoáveis? | Consultoria + dados | Não. Calibrar com o histórico desde 2019 (`spec.md` §5.6 e §14). |
+| Os limiares do termômetro (0,5 p.p. de Selic, 0,10 p.p. de IPCA, −5% e +10% de dólar) são razoáveis? | Consultoria + dados | Resolvida (issue #23): conferidos no histórico desde 2019; Selic e dólar mantidos, IPCA ajustado para 0,25 p.p. (`spec.md` §5.6). |
 | Como calcular o crescimento populacional entre as estimativas anuais e o Censo 2022, que têm metodologias diferentes? | Dados (`spec.md`) | Resolvida: taxa anual composta entre o Censo 2022 (tabela 4709) e a estimativa mais recente. As estimativas até 2021 partiam do Censo 2010 e ficam fora da conta (`spec.md` §5.2, ADR-4). |
 | Quais tabelas do SIDRA e séries do SGS exatamente? (candidatas: 6579 e 9514 para população, 5938 para PIB, SGS 432, 433/13522 e 1) | Engenharia (`spec.md`) | Resolvida: o desafio fixa 6579, 5938, IPCA 7060 e SGS 432 e 10813 (`spec.md` §2, ADR-5). |
 | Onde e como o pipeline roda sozinho (agendador, nuvem ou máquina local)? | Engenharia (`spec.md`) | Resolvida: GitHub Actions cron gravando no Supabase (Postgres); dashboard no Streamlit Community Cloud (`spec.md` §7, §9.4, §9.5, ADR-1 e ADR-6). |
