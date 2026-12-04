@@ -14,7 +14,7 @@
 --    regra explica; não conta como favorável nem desfavorável. Sempre 3 linhas em termometro_sinal.
 -- 4. Veredito: >= 2 favoráveis e 0 desfavoráveis -> Expandir agora; >= 2 desfavoráveis -> Esperar;
 --    demais -> Expandir com cautela. data_referencia = maior data_referencia dos sinais (a data
---    mais recente de qualquer sinal); sem nenhum dado, current_date (a PK não aceita NULL).
+--    mais recente de qualquer sinal); sem nenhum dado, radar.data_referencia (sem o parâmetro, current_date; a PK não aceita NULL).
 -- 5. Indicadores pelo nome em silver.dim_indicador; nenhum código de série neste arquivo.
 -- 6. Com radar.execucao_id definido, grava uma linha em ops.execucao_etapa por tabela.
 
@@ -133,7 +133,8 @@ CROSS JOIN (
 WHERE p.execucao_id IS NOT NULL;
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
+    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
+           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 contagem AS (
     SELECT max(data_referencia)                                  AS data_referencia,
@@ -144,7 +145,7 @@ contagem AS (
 ins AS (
     INSERT INTO gold.termometro_veredito
         (data_referencia, favoraveis, desfavoraveis, veredito)
-    SELECT coalesce(c.data_referencia, current_date),
+    SELECT coalesce(c.data_referencia, p.data_referencia),
            c.favoraveis,
            c.desfavoraveis,
            CASE
@@ -153,6 +154,7 @@ ins AS (
                ELSE 'Expandir com cautela'
            END
     FROM contagem AS c
+    CROSS JOIN parametros AS p
     RETURNING veredito
 )
 INSERT INTO ops.execucao_etapa

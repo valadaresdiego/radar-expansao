@@ -26,6 +26,10 @@ PASTA_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ARQUIVO_CALENDARIO = runner.PASTA_SQL / "10_silver" / "01_dim_calendario.sql"
 
 
+# "Hoje" dos testes de SQL: vai como ``radar.data_referencia`` (spec.md §4). Nenhum teste lê o relógio.
+DATA_REFERENCIA = date(2026, 12, 3)
+
+
 def ler_fixture(nome: str):
     """Lê ``tests/fixtures/<nome>.json``."""
     caminho = PASTA_FIXTURES / f"{nome}.json"
@@ -213,7 +217,9 @@ def carregar_silver_ibge(conn, pop_mg, pop_mt, censo_mg, pib_mg):
     gravar_agregado(conn, censo_mg, 4709, 93, uf_id=31)
     gravar_agregado(conn, pib_mg, 5938, 37, uf_id=31)
     execucao_id = nova_execucao(conn)
-    runner.executar_pasta(conn, "10_silver", {"execucao_id": execucao_id})
+    runner.executar_pasta(
+        conn, "10_silver", {"execucao_id": execucao_id, "data_referencia": DATA_REFERENCIA}
+    )
     return execucao_id
 
 
@@ -230,5 +236,7 @@ def carregar_macro(conn, ler=ler_fixture):
     gravar_bcb(conn, dados["selic"], 432)
     gravar_bcb(conn, dados["dolar"], 10813)
     execucao_id = nova_execucao(conn)
-    runner.executar_pasta(conn, "10_silver", {"execucao_id": execucao_id})
+    runner.executar_pasta(
+        conn, "10_silver", {"execucao_id": execucao_id, "data_referencia": DATA_REFERENCIA}
+    )
     return execucao_id, dados

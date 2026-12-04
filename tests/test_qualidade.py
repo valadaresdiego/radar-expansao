@@ -3,7 +3,8 @@
 Rodam contra TEST_DB_URL (nunca produção), numa transação desfeita no fim. O cenário
 consistente usa as fixtures reais do IBGE (MG e Boa Esperança do Norte/MT; IPCA 63 e 2265),
 27 UFs e 5 regiões completas na silver e uma Selic/dólar sintéticos até hoje (as fixtures do
-BCB são de datas fixas e a checagem de lacuna olha o último ano até ``current_date``).
+BCB são de datas fixas e a checagem de lacuna olha o último ano até a data de referência,
+``DATA_REFERENCIA``, passada como ``radar.data_referencia``).
 Cada teste de falha estraga um ponto desse cenário direto na silver.
 """
 
@@ -14,6 +15,7 @@ from src import db, pipeline
 from src.transformacao import runner
 from tests.apoio import (
     BOA_ESPERANCA,
+    DATA_REFERENCIA,
     carregar_macro,
     carregar_silver_ibge,
     ler_fixture,
@@ -45,7 +47,9 @@ UFS_DO_BRASIL = [
 
 def rodar_checagens(conn, execucao_id=None) -> dict:
     """Roda ``90_qualidade/silver_*`` e devolve ``{checagem: (camada, bloqueante, passou, detalhe)}``."""
-    params = {"execucao_id": execucao_id} if execucao_id else {}
+    params = {"data_referencia": DATA_REFERENCIA}
+    if execucao_id:
+        params["execucao_id"] = execucao_id
     runner.executar_pasta(conn, "90_qualidade", params, prefixo="silver_")
     if not execucao_id:
         return {}
@@ -62,7 +66,7 @@ def passou(resultado, checagem) -> bool:
 
 
 def montar_silver_ok(conn_teste) -> None:
-    """Silver consistente: IBGE real, 27 UFs, 5 regiões e BCB diário (dias úteis) até hoje."""
+    """Silver consistente: IBGE real, 27 UFs, 5 regiões e BCB diário (dias úteis) até a data de referência."""
     carregar_silver_ibge(conn_teste, *(ler_fixture(n) for n in (
         "ibge_6579_mg", "ibge_6579_5101837", "ibge_4709_mg", "ibge_5938_mg")))
     carregar_macro(conn_teste)
@@ -95,10 +99,11 @@ def montar_silver_ok(conn_teste) -> None:
         SELECT i.indicador, c.data, 1
         FROM silver.dim_indicador AS i
         JOIN silver.dim_calendario AS c ON c.dia_util
-         AND c.data BETWEEN current_date - 400 AND current_date
+         AND c.data BETWEEN %(ref)s::date - 400 AND %(ref)s::date
         WHERE i.serie_sgs IS NOT NULL
         ON CONFLICT (indicador, data) DO UPDATE SET valor = EXCLUDED.valor
-        """
+        """,
+        {"ref": DATA_REFERENCIA},
     )
 
 
@@ -293,7 +298,8 @@ def test_cobertura_de_populacao_abaixo_de_99_9_por_cento_alerta(conn_cenario, si
 def test_lacuna_de_mais_de_5_dias_uteis_na_serie_bcb_alerta(conn_cenario, silver_ok):
     conn_cenario.execute(
         "DELETE FROM silver.fato_indicador_macro WHERE indicador = 'selic_meta'"
-        " AND data BETWEEN current_date - 30 AND current_date - 10"
+        " AND data BETWEEN %(ref)s::date - 30 AND %(ref)s::date - 10",
+        {"ref": DATA_REFERENCIA},
     )
 
     resultado = rodar_checagens(conn_cenario, silver_ok)
@@ -305,7 +311,8 @@ def test_lacuna_de_mais_de_5_dias_uteis_na_serie_bcb_alerta(conn_cenario, silver
 
 def test_serie_bcb_parada_ate_hoje_alerta(conn_cenario, silver_ok):
     conn_cenario.execute(
-        "DELETE FROM silver.fato_indicador_macro WHERE indicador = 'dolar' AND data > current_date - 15"
+        "DELETE FROM silver.fato_indicador_macro WHERE indicador = 'dolar' AND data > %s::date - 15",
+        (DATA_REFERENCIA,),
     )
 
     assert not passou(rodar_checagens(conn_cenario, silver_ok), "serie_bcb_sem_lacuna")

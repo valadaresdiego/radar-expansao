@@ -2,12 +2,14 @@
 -- impedem a gold. Uma linha por checagem em ops.checagem_qualidade (bloqueante = false):
 --   cobertura_populacao (silver), serie_bcb_sem_lacuna (silver), ipca_sem_mes_faltando (silver),
 --   particao_municipios_completos (bronze: a validação por partição é da bronze, §3.5).
+-- "Hoje" = radar.data_referencia (spec.md §4); sem o parâmetro, current_date.
 -- Sem radar.execucao_id definido nada é gravado. Nenhum código de fonte nem de município fixo no SQL.
 -- Dado ausente (silver sem população, série sem observação, bronze sem partições) FALHA a checagem:
 -- sem dado não há como afirmar que está tudo certo.
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
+    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
+           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 -- 1. Cobertura: municípios com população estimada no último ano >= 99,9% de dim_municipio.
 ano_pop AS (
@@ -30,9 +32,9 @@ pontos AS (
     SELECT f.indicador, f.data
     FROM silver.fato_indicador_macro AS f
     JOIN series AS s USING (indicador)
-    WHERE f.valor IS NOT NULL AND f.data <= current_date
+    WHERE f.valor IS NOT NULL AND f.data <= (SELECT data_referencia FROM parametros)
     UNION ALL
-    SELECT indicador, current_date FROM series  -- ponta final: a última observação até hoje
+    SELECT indicador, (SELECT data_referencia FROM parametros) FROM series  -- ponta final: a última observação até hoje
 ),
 intervalos AS (
     SELECT indicador, data, lag(data) OVER (PARTITION BY indicador ORDER BY data) AS anterior
@@ -44,7 +46,7 @@ lacunas AS (
             WHERE c.dia_util AND c.data > i.anterior AND c.data < i.data) AS dias_uteis
     FROM intervalos AS i
     WHERE i.anterior IS NOT NULL
-      AND i.data > current_date - INTERVAL '1 year'
+      AND i.data > (SELECT data_referencia FROM parametros) - INTERVAL '1 year'
 ),
 por_serie AS (
     SELECT s.indicador, max(l.dias_uteis) AS maior_lacuna,

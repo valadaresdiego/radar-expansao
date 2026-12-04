@@ -2,16 +2,18 @@
 -- (spec.md §3.3). Gerado em SQL, sem fonte externa. Upsert sem ruído (spec.md §4 item 9);
 -- dias antigos nunca são apagados.
 -- nome_mes vem de um array, e não de to_char(..., 'TMMonth'), que depende do locale do servidor.
+-- "Ano atual" = ano de radar.data_referencia (spec.md §4), que sem o parâmetro é current_date.
 -- Com radar.execucao_id definido, grava a etapa em ops.execucao_etapa (spec.md §11).
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
+    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
+           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 dias AS (
     SELECT d::date AS data
     FROM generate_series(
         date '2001-01-01',
-        make_date(extract(year FROM current_date)::int + 1, 12, 31),
+        make_date(extract(year FROM (SELECT data_referencia FROM parametros))::int + 1, 12, 31),
         interval '1 day'
     ) AS d
 ),

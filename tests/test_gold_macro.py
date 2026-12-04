@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
-from tests.apoio import gravar_bcb, gravar_ipca, nova_execucao
+from tests.apoio import DATA_REFERENCIA, gravar_bcb, gravar_ipca, nova_execucao
 
 pytestmark = pytest.mark.integracao
 
@@ -21,13 +21,15 @@ PREFIXO = "03_"
 COLUNAS = "mes, selic_meta, dolar_fim_mes, dolar_media, ipca_mensal, ipca_12m"
 
 
-def rodar_gold(conn, execucao_id=None):
-    params = {"execucao_id": execucao_id} if execucao_id else {}
+def rodar_gold(conn, execucao_id=None, data_referencia=DATA_REFERENCIA):
+    params = {"data_referencia": data_referencia}
+    if execucao_id:
+        params["execucao_id"] = execucao_id
     return runner.executar_pasta(conn, PASTA_GOLD, params, prefixo=PREFIXO)
 
 
 def mes_corrente() -> date:
-    return date.today().replace(day=1)
+    return DATA_REFERENCIA.replace(day=1)
 
 
 def somar_meses(mes: date, n: int) -> date:
@@ -70,7 +72,7 @@ MAIO = date(2026, 5, 1)  # 31/05/2026 é domingo; 29/05 é sexta
 @pytest.fixture
 def sintetico(conn_teste):
     """Silver com calendário e uma série sintética que começa em maio de 2026."""
-    runner.executar_pasta(conn_teste, PASTA_SILVER)
+    runner.executar_pasta(conn_teste, PASTA_SILVER, {"data_referencia": DATA_REFERENCIA})
     gravar_fato(
         conn_teste,
         "selic_meta",
@@ -116,6 +118,30 @@ def test_uma_linha_por_mes_sem_buracos_ate_o_mes_corrente(sintetico):
     assert meses[-1] == mes_corrente()
 
 
+@pytest.mark.parametrize(
+    "data_referencia, ultimo_mes",
+    [
+        (date(2026, 8, 15), date(2026, 8, 1)),
+        (date(2027, 2, 10), date(2027, 2, 1)),
+        (date(2026, 12, 31), date(2026, 12, 1)),
+    ],
+)
+def test_fim_da_serie_segue_a_data_de_referencia(sintetico, data_referencia, ultimo_mes):
+    rodar_gold(sintetico, data_referencia=data_referencia)
+    meses = [r[0] for r in linhas(sintetico)]
+    assert meses[0] == MAIO
+    assert meses[-1] == ultimo_mes
+    assert len(meses) == (ultimo_mes.year - MAIO.year) * 12 + ultimo_mes.month - MAIO.month + 1
+
+
+def test_data_de_referencia_vazia_cai_no_relogio(sintetico):
+    rodar_gold(sintetico, data_referencia=date(2026, 8, 15))
+    assert linhas(sintetico)[-1][0] == date(2026, 8, 1)  # o parâmetro vale na transação inteira
+    rodar_gold(sintetico, data_referencia="")
+    hoje = sintetico.execute("SELECT date_trunc('month', current_date)::date").fetchone()[0]
+    assert linhas(sintetico)[-1][0] == hoje
+
+
 def test_selic_e_o_ultimo_valor_nao_nulo_do_mes(sintetico):
     rodar_gold(sintetico)
     assert linha(sintetico, MAIO)[1] == Decimal("14.50")
@@ -158,7 +184,7 @@ def test_ipca_do_mes_corrente_e_nulo(sintetico):
 
 
 def test_sem_fatos_macro_a_tabela_fica_vazia(conn_teste):
-    runner.executar_pasta(conn_teste, PASTA_SILVER)
+    runner.executar_pasta(conn_teste, PASTA_SILVER, {"data_referencia": DATA_REFERENCIA})
     rodar_gold(conn_teste)
     assert linhas(conn_teste) == []
 
@@ -213,7 +239,7 @@ def test_fixtures_reais_conferem_com_o_json(conn_teste, carregar_fixture):
     gravar_ipca(conn_teste, carregar_fixture("ibge_7060_2265_br"), 2265)
     gravar_bcb(conn_teste, selic, 432)
     gravar_bcb(conn_teste, dolar, 10813)
-    runner.executar_pasta(conn_teste, PASTA_SILVER)
+    runner.executar_pasta(conn_teste, PASTA_SILVER, {"data_referencia": DATA_REFERENCIA})
     rodar_gold(conn_teste)
 
     def pontos(serie):
