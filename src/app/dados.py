@@ -455,3 +455,25 @@ def ler_checagens(execucao_id: str) -> pd.DataFrame:
 def ler_tamanho_banco() -> int:
     """Tamanho do banco em bytes (``pg_database_size``), para comparar com o limite do Supabase free."""
     return int(executar_consulta(SQL_TAMANHO_BANCO).at[0, "bytes"])
+
+
+# --- Fonte dos indicadores macro (issue #65) -----------------------------------------------
+
+SQL_FONTES_MACRO = """
+SELECT indicador, fonte, codigo, rotulo
+FROM gold.vw_fonte_indicador_macro
+ORDER BY indicador
+"""
+
+
+@st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
+def ler_fontes_macro() -> dict[str, str]:
+    """``{indicador: rotulo}`` de ``gold.vw_fonte_indicador_macro`` (ex.: ``{"selic_meta": "BCB/SGS 432"}``).
+
+    Chaves = nomes do catálogo de indicadores (``selic_meta``, ``dolar``, ``ipca_mensal``, ``ipca_12m``).
+    Os códigos vêm do banco; o app não guarda código de série. View vazia → dict vazio.
+    """
+    df = executar_consulta(SQL_FONTES_MACRO)
+    if df.empty:
+        return {}
+    return dict(zip(df["indicador"], df["rotulo"]))

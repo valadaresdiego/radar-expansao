@@ -25,6 +25,7 @@ COMMENT ON ROLE radar_app IS
 ALTER ROLE radar_app SET default_transaction_read_only = on;
 
 -- gold: tabelas e views (inclui gold.vw_regiao_pib_alto) e a função do ranking.
+-- gold.vw_fonte_indicador_macro (11_...) é criada depois e herda o SELECT do ALTER DEFAULT PRIVILEGES abaixo.
 GRANT USAGE ON SCHEMA gold TO radar_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA gold TO radar_app;
 GRANT EXECUTE ON FUNCTION gold.fn_ranking(text, text, int, int, text) TO radar_app;
