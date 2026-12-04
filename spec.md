@@ -753,6 +753,15 @@ Comportamentos:
 - **Textos num lugar só:** `CRITERIOS` (nome, indicador e descrição dos 4 critérios, com as colunas de nota e contribuição; sem peso), `TITULOS_SINAL`, `ROTULOS_SINAL` e `CORES_VEREDITO`. Formatadores: `formatar_numero` (`1.234,5`), `formatar_percentual` (1 casa), `formatar_peso`, `formatar_moeda`, `formatar_data`, `formatar_data_hora`; ausente vira `—`, nunca zero. Legenda `legenda_fonte(fonte, ano)` → `Fonte: <fonte> · ano <ano>`.
 - **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`.
 
+**Página Ranking (issue #26, `pages/1_Ranking.py`).**
+- Dados: `dados.calcular_ranking(uf, regiao, pop_min, pop_max)`, `dados.ler_sem_dados(...)` e `dados.ler_pesos()`; nenhum SQL, peso ou fórmula na página.
+- Tabela top 10 (colunas: posição, município, UF, principal motivo, nota de cada critério, nota final; números pt-BR com 1 casa). Top 5 destacado com fundo e com "★" na posição, para não depender só de cor.
+- Barras horizontais empilhadas (plotly, `separators=",."`) das 4 contribuições (`contrib_*`) com a nota final escrita no fim de cada barra; a soma dos segmentos é a nota final (§5.4). Uma cor fixa por critério.
+- "Fonte · ano" dos indicadores (`legenda_fonte`) logo abaixo do gráfico, com as janelas de crescimento (`janela_pop`, `janela_pib`).
+- "Sem dados suficientes": tabela município, UF, população (`—` se ausente) e `motivo_exclusao`; sem nota. Filtro sem elegíveis: `renderizar_filtro_vazio()`, e a lista de excluídos e o bloco explicativo continuam na tela.
+- "Como o ranking é calculado": os 5 itens acima, com a faixa de população do filtro e os pesos lidos de `gold.pesos_ranking` (formatados por `formatar_peso`); sem pesos no banco, aviso em vez de texto. Limitações: sem concorrência, PIB com ~2 anos de atraso, PIB per capita ≠ renda.
+- Cada bloco é uma função `renderizar_*` chamada no fim do arquivo, para as issues #36 (pesos ajustáveis), #37 (CSV) e #38 (mapa) acrescentarem blocos.
+
 ---
 
 ## 9. Stack, estrutura e como rodar
