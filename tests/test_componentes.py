@@ -278,6 +278,8 @@ def app_falso(monkeypatch):
             return RECORTES.copy()
         if sql == dados.SQL_FRESCOR:
             return pd.DataFrame([estado["frescor"]])
+        if sql in (dados.SQL_RANKING, dados.SQL_PESOS, dados.SQL_TERMOMETRO_SINAIS, dados.SQL_TERMOMETRO_VEREDITO):
+            return pd.DataFrame()  # a página Início (main.py) lê isso; o conteúdo dela é testado em test_pagina_inicio.py
         raise AssertionError(f"consulta inesperada: {sql[:60]}")
 
     monkeypatch.setattr(dados, "executar_consulta", executar)
