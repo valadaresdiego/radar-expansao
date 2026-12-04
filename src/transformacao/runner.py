@@ -8,6 +8,10 @@ arquivos entram, ou nenhum. Se quem chama já abriu uma transação, a pasta vir
 um savepoint dentro dela; é assim que a gold e as checagens bloqueantes ficam
 numa transação só (spec.md §1.3, §11).
 
+Checagens da gold: ``coletar_checagens`` roda os ``90_qualidade/gold_*.sql``, que são
+``SELECT`` sem efeito colateral, e devolve as linhas. Quem chama decide entre COMMIT
+e ROLLBACK e grava o resultado em ``ops`` fora da transação.
+
 Parâmetros: cada item de ``params`` vira ``set_config('radar.<chave>', valor, true)``
 antes do primeiro arquivo, válido até o fim da transação. No SQL, leia com
 ``current_setting('radar.<chave>', true)``. Exemplo: ``radar.execucao_id``.
@@ -49,6 +53,20 @@ class ErroExecucaoSql(RuntimeError):
 class ResultadoArquivo:
     arquivo: str
     duracao_ms: int
+
+
+COLUNAS_CHECAGEM = ("checagem", "bloqueante", "passou", "detalhe")
+
+
+@dataclass(frozen=True)
+class ResultadoChecagem:
+    """Uma linha devolvida por um arquivo de checagem (contrato da gold, spec.md §11)."""
+
+    checagem: str
+    bloqueante: bool
+    passou: bool
+    detalhe: str | None
+    arquivo: str
 
 
 def resolver_pasta(pasta: str | Path) -> Path:
@@ -113,6 +131,47 @@ def executar_pasta(
             duracao_ms = round((time.perf_counter() - inicio) * 1000)
             log.info("%s/%s em %d ms", nome_pasta, arquivo.name, duracao_ms)
             resultados.append(ResultadoArquivo(arquivo.name, duracao_ms))
+    return resultados
+
+
+def coletar_checagens(
+    conn: psycopg.Connection,
+    pasta: str | Path,
+    prefixo: str,
+    params: dict[str, object] | None = None,
+) -> list[ResultadoChecagem]:
+    """Roda os arquivos de checagem da pasta e devolve as linhas, sem gravar nada (spec.md §11).
+
+    Cada arquivo é um único ``SELECT`` com as colunas ``checagem, bloqueante, passou, detalhe``.
+    Quem chama decide entre COMMIT e ROLLBACK e grava o resultado em ``ops`` depois. Coluna
+    diferente do contrato, ou ``passou``/``bloqueante`` NULL, levanta ``ErroExecucaoSql``.
+    """
+    arquivos = listar_arquivos(pasta, prefixo)
+    nome_pasta = resolver_pasta(pasta).name
+    if not arquivos:
+        log.warning("Nenhum arquivo %s*.sql em %s", prefixo, nome_pasta)
+        return []
+
+    resultados: list[ResultadoChecagem] = []
+    with conn.transaction():
+        aplicar_parametros(conn, params or {})
+        for arquivo in arquivos:
+            try:
+                cur = conn.execute(arquivo.read_text(encoding="utf-8"))
+                colunas = tuple(c.name for c in cur.description or ())
+                linhas = cur.fetchall() if colunas else []
+            except psycopg.Error as erro:
+                log.error("Falhou %s/%s: %s", nome_pasta, arquivo.name, erro)
+                raise ErroExecucaoSql(arquivo.name, str(erro).strip()) from erro
+            if colunas != COLUNAS_CHECAGEM:
+                raise ErroExecucaoSql(
+                    arquivo.name, f"colunas {colunas or 'nenhuma'}; esperado {COLUNAS_CHECAGEM}"
+                )
+            for checagem, bloqueante, passou, detalhe in linhas:
+                if checagem is None or bloqueante is None or passou is None:
+                    raise ErroExecucaoSql(arquivo.name, f"checagem {checagem!r} com valor NULL")
+                resultados.append(ResultadoChecagem(checagem, bloqueante, passou, detalhe, arquivo.name))
+            log.info("%s/%s: %d checagem(ns)", nome_pasta, arquivo.name, len(linhas))
     return resultados
 
 
