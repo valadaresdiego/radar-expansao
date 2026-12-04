@@ -2,7 +2,7 @@
 -- Só a estrutura; o preenchimento vem de 20_gold/ (TRUNCATE + INSERT numa transação).
 -- Sem FK para a silver: a gold é truncada e reconstruída a cada execução (§1.3).
 -- Fora daqui: a view gold.vw_regiao_pib_alto (08_vw_regiao_pib_alto.sql) e gold.fn_ranking (09_fn_ranking.sql).
--- Sem GRANT: a role radar_app é da #24.
+-- Sem GRANT aqui: os privilégios da role radar_app ficam em 10_role_radar_app.sql (#24).
 
 CREATE TABLE IF NOT EXISTS gold.indicadores_municipio (
     municipio_id          char(7)       PRIMARY KEY,

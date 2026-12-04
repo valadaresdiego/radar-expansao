@@ -3,7 +3,7 @@
 | Item | Valor |
 |---|---|
 | Status | Rascunho v1 |
-| Última atualização | 2026-12-03 |
+| Última atualização | 2026-12-04 |
 | Documentos relacionados | `prd.md` (requisitos), `Contexto.md` (desafio), `AGENTS.md` (convenções) |
 | Stack | Python 3.12 · Requests · SQL (PostgreSQL/Supabase) · Streamlit · GitHub Actions |
 
@@ -742,6 +742,16 @@ Comportamentos:
 - **Formatação:** números no padrão brasileiro (`1.234,5`), percentuais com 1 casa.
 - Gráficos com `plotly`.
 
+**Base comum das páginas (issue #24).**
+- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()`.
+- **Faixa padrão** = os `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`, como a checagem `ranking_recortes_elegiveis`), sem repetir os números no Python. `calcular_ranking` lê `gold.ranking_expansao` quando a faixa é a padrão e chama `gold.fn_ranking` nos demais casos; os dois caminhos devolvem as mesmas colunas (o ranking mais população, PIB per capita, crescimento e dinamismo, cada um com ano e fonte).
+- **Listas dos filtros** vêm de `gold.indicadores_municipio` (`ler_recortes`), porque o app não lê `silver.dim_*`: regiões na ordem do IBGE (1º dígito do código do município), UFs em ordem alfabética.
+- **"Sem dados suficientes"** (`ler_sem_dados`): municípios do recorte com `dados_suficientes` falso ou nulo e população na faixa. Quem não tem população entra sempre, porque sem o número não dá para dizer que está fora da faixa.
+- **`src/app/componentes.py`**: `iniciar_pagina()` desenha os filtros na sidebar e o banner e devolve `Filtros(regiao, uf, pop_min, pop_max, faixa_padrao)`; sem banco, mostra um erro genérico e para a página (o detalhe vai só para o log). Os filtros ficam em chaves próprias de `st.session_state` (`filtro_regiao`, `filtro_uf`, `filtro_pop_min`, `filtro_pop_max`), copiadas dos widgets por `on_change`, porque o Streamlit apaga o estado de widget ao trocar de página. Região inexistente ou UF fora da região voltam para "Todas"; mínimo maior que o máximo é invertido; a população é digitada em mil habitantes.
+- **Banner de frescor** (`avaliar_frescor`): base `max(finalizado_em)` das execuções `sucesso`. Em dia → legenda discreta com data e hora de Brasília; mais de 7 dias → alerta amarelo; última execução terminada (ignora `rodando`) com `falha` → aviso com a data da falha e a dos dados exibidos; nenhum `sucesso` → alerta. `parcial` não gera aviso próprio.
+- **Textos num lugar só:** `CRITERIOS` (nome, indicador e descrição dos 4 critérios, com as colunas de nota e contribuição; sem peso), `TITULOS_SINAL`, `ROTULOS_SINAL` e `CORES_VEREDITO`. Formatadores: `formatar_numero` (`1.234,5`), `formatar_percentual` (1 casa), `formatar_peso`, `formatar_moeda`, `formatar_data`, `formatar_data_hora`; ausente vira `—`, nunca zero. Legenda `legenda_fonte(fonte, ano)` → `Fonte: <fonte> · ano <ano>`.
+- **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`.
+
 ---
 
 ## 9. Stack, estrutura e como rodar
@@ -780,13 +790,15 @@ radar-expansao/
 │   │   ├── limpeza.py          # espelho em Python da regex de limpeza do SQL (só para teste)
 │   │   ├── analise/            # SQL de análise, NÃO executado pelo runner (calibracao_termometro.sql, #23)
 │   │   └── sql/
-│   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking
+│   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking, role radar_app
 │   │       ├── 10_silver/
 │   │       ├── 20_gold/
 │   │       └── 90_qualidade/
 │   └── app/
 │       ├── main.py             # arquivo principal no Streamlit Community Cloud
-│       ├── dados.py            # consultas ao gold/ops com cache
+│       ├── raiz.py             # põe a raiz do repositório no sys.path (import raiz no topo de cada página)
+│       ├── dados.py            # todas as consultas ao gold/ops, parametrizadas e com cache
+│       ├── componentes.py      # filtros globais, banner de frescor, formatadores pt-BR, textos dos critérios
 │       └── pages/              # 1_Ranking … 6_Status (§8)
 ├── tests/
 │   ├── fixtures/               # respostas reais das APIs (JSON)
@@ -940,6 +952,8 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
 | Integração — transação da gold | Caminho feliz: `COMMIT` e as 4 checagens com `passou = true`. Pesos com soma ≠ 1: `ROLLBACK`, gold anterior intacta, `passou = false` persistida em `ops.checagem_qualidade`, etapa `transacao_gold` e execução `parcial`. Cada checagem reprova o que deve. Arquivo fora do contrato → `falha` | pytest contra `TEST_DB_URL` (`tests/test_gold_transacao.py`, `tests/test_pipeline.py`) |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
+| Integração — role `radar_app` | `SELECT` em `silver.dim_uf` (e em toda tabela bronze/silver) → *permission denied*; `gold.*`, `ops.*` e `gold.fn_ranking` → ok; nenhuma escrita nem `CREATE`; tabela nova em `gold`/`ops` já legível; DDL idempotente e sem senha | pytest contra `TEST_DB_URL` com `SET LOCAL ROLE radar_app` num savepoint (`tests/test_role_radar_app.py`) |
+| App — dados e componentes | Consultas parametrizadas (valor da tela fora do texto do SQL), só `gold`/`ops`, faixa padrão → tabela e outra faixa → `fn_ranking`; todas as consultas rodando como `radar_app` sobre uma gold sintética; nenhum peso nem `bronze.`/`silver.` no código do app; formatadores pt-BR, legenda, regras do banner, estado dos filtros e `main.py` renderizado com `streamlit.testing.v1.AppTest` | pytest (`tests/test_dados.py`, `tests/test_componentes.py`); a parte de banco contra `TEST_DB_URL` |
 | Conferência manual (PRD §12) | Top 10 mais populosos de MG e Selic atual iguais aos sites do IBGE e do BCB | checklist na entrega |
 
 ---
@@ -958,6 +972,8 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 ### 13.2 Segurança
 - Schemas fora da lista de schemas expostos do PostgREST. Nada é acessível pela chave `anon` do Supabase.
 - Role `radar_app` com `USAGE` em `gold` e `ops` e `SELECT` nas tabelas, mais `EXECUTE` em `gold.fn_ranking`. Sem acesso a `bronze` e `silver`.
+  - DDL em `00_ddl/10_role_radar_app.sql`, idempotente: `CREATE ROLE radar_app LOGIN` dentro de um bloco `DO` que consulta `pg_roles` (role é do cluster); `GRANT SELECT ON ALL TABLES` em `gold` e `ops` (inclui a view `vw_regiao_pib_alto`); `ALTER DEFAULT PRIVILEGES IN SCHEMA gold/ops GRANT SELECT ON TABLES`, para tabela nova criada pela role da DDL já nascer legível; `REVOKE ALL` em `bronze` e `silver` (desfaz GRANT manual por engano); `ALTER ROLE radar_app SET default_transaction_read_only = on`.
+  - **Sem senha no SQL.** No deploy (issue #32) a senha é definida à mão no SQL Editor do Supabase (`ALTER ROLE radar_app PASSWORD '...'`) e a string de conexão vai só para os Secrets do Streamlit (`SUPABASE_DB_URL_APP`).
 - O pipeline usa a role `postgres` só no GitHub Actions e na máquina do engenheiro.
 - `.env` e `.streamlit/secrets.toml` no `.gitignore` (já estão).
 
