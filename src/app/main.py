@@ -1,10 +1,129 @@
+"""Página Início: teste dos 30 segundos (spec.md §8, issue #25).
+
+Sem nenhum clique: veredito do termômetro, as 5 cidades prioritárias do recorte com a nota final
+e o principal motivo de cada uma, e a data dos dados (banner de frescor, desenhado por
+``componentes.iniciar_pagina``). Os pesos mostrados vêm de ``gold.pesos_ranking``.
+"""
+
+from pathlib import Path
+
+import pandas as pd
 import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
-from src.app import componentes
+from src.app import componentes, dados
 
-st.set_page_config(page_title="Radar Expansão", layout="wide")
+TOP_N = 5
+PASTA_PAGINAS = Path(__file__).resolve().parent / "pages"
+
+# (arquivo, nome no menu lateral, o que a página responde)
+PAGINAS = (
+    ("1_Ranking.py", "Ranking", "como cada cidade chegou à nota"),
+    ("2_Mercado_da_UF.py", "Mercado da UF", "maiores, mais dinâmicas e mais ricas"),
+    ("3_Municipios.py", "Municípios", "busque uma cidade e veja os indicadores"),
+    ("4_Brasil_por_Regiao.py", "Brasil por região", "onde há mais cidades de renda alta"),
+    ("5_Termometro.py", "Termômetro", "o cenário econômico em detalhe"),
+    ("6_Status.py", "Status do pipeline", "quando os dados foram atualizados"),
+)
+
+
+def descrever_recorte(filtros: componentes.Filtros, regioes: dict[str, str]) -> str:
+    """``"MG"``, ``"Sudeste"`` ou ``"Brasil"``, conforme o filtro."""
+    if filtros.uf:
+        return filtros.uf
+    if filtros.regiao:
+        return regioes.get(filtros.regiao, filtros.regiao)
+    return "Brasil"
+
+
+def montar_motivo(linha: pd.Series) -> str:
+    """"Destaque: poder de compra (nota 87 de 100)": o critério de maior contribuição da cidade."""
+    chave = componentes.identificar_criterio_principal(linha)
+    if chave is None:
+        return componentes.TRACO
+    criterio = componentes.CRITERIOS[chave]
+    nota = componentes.formatar_numero(linha.get(criterio.coluna_nota), 0)
+    return f"Destaque: {criterio.nome.lower()} (nota {nota} de 100)"
+
+
+def montar_resumo_sinais(sinais: pd.DataFrame) -> str:
+    """"Selic meta: Favorável · IPCA acumulado em 12 meses: Neutro · Dólar (câmbio livre): Sem dado"."""
+    partes = []
+    for _, sinal in sinais.iterrows():
+        titulo = componentes.TITULOS_SINAL.get(sinal["indicador"], sinal["indicador"])
+        rotulo = componentes.ROTULOS_SINAL.get(None if componentes.eh_ausente(sinal["sinal"]) else sinal["sinal"])
+        partes.append(f"{titulo}: {rotulo}")
+    return " · ".join(partes)
+
+
+def renderizar_veredito() -> None:
+    termometro = dados.ler_termometro()
+    veredito = termometro.veredito
+    if veredito is None:
+        st.info("O termômetro ainda não tem veredito: o pipeline não rodou até o fim.", icon=":material/info:")
+        return
+    cor = componentes.CORES_VEREDITO.get(veredito["veredito"], "gray")
+    st.caption("Momento para expandir?")
+    st.markdown(f"## :{cor}[{veredito['veredito']}]")
+    st.write(
+        f"Sinais: {componentes.formatar_numero(veredito['favoraveis'])} favorável(is) e "
+        f"{componentes.formatar_numero(veredito['desfavoraveis'])} desfavorável(is) de 3. "
+        f"{montar_resumo_sinais(termometro.sinais)}."
+    )
+
+
+def renderizar_pesos() -> None:
+    pesos = dados.ler_pesos()
+    if pesos.empty:
+        return
+    partes = [
+        f"{componentes.CRITERIOS[linha.criterio].nome} {componentes.formatar_peso(linha.peso)}"
+        for linha in pesos.itertuples()
+        if linha.criterio in componentes.CRITERIOS
+    ]
+    st.caption(f"Nota final de 0 a 100 = soma das notas de cada critério vezes o peso: {'; '.join(partes)}.")
+
+
+def renderizar_top(filtros: componentes.Filtros) -> None:
+    regioes = componentes.listar_regioes(dados.ler_recortes())
+    recorte = descrever_recorte(filtros, regioes)
+    faixa = componentes.formatar_faixa_populacao(filtros.pop_min, filtros.pop_max)
+    st.subheader(f"Cidades para priorizar: {recorte}")
+    st.caption(f"{faixa}.")
+
+    ranking = dados.calcular_ranking(filtros.uf, filtros.regiao, filtros.pop_min, filtros.pop_max)
+    if ranking.empty:
+        componentes.renderizar_filtro_vazio()
+        return
+
+    for _, linha in ranking.head(TOP_N).iterrows():
+        with st.container(border=True):
+            c_pos, c_nome, c_nota, c_motivo = st.columns([1, 4, 2, 6], vertical_alignment="center")
+            c_pos.markdown(f"### {componentes.formatar_numero(linha['posicao'])}º")
+            c_nome.markdown(f"**{linha['nome']}** ({linha['uf_sigla']})")
+            c_nome.caption(f"{componentes.formatar_numero(linha['populacao'])} habitantes")
+            c_nota.metric("Nota final", componentes.formatar_numero(linha["score"], 1))
+            c_motivo.write(montar_motivo(linha))
+    renderizar_pesos()
+
+
+def renderizar_links() -> None:
+    st.markdown("**Quer ir mais fundo?**")
+    for arquivo, nome, descricao in PAGINAS:
+        caminho = PASTA_PAGINAS / arquivo
+        try:
+            if not caminho.exists():
+                raise StreamlitAPIException("página ainda não existe")
+            st.page_link(f"pages/{arquivo}", label=f"{nome}: {descricao}")
+        except StreamlitAPIException:
+            st.markdown(f"- **{nome}** (menu lateral): {descricao}")
+
+
+st.set_page_config(page_title="Radar Expansão", page_icon=":material/radar:", layout="wide")
 filtros = componentes.iniciar_pagina()
 
 st.title("Radar Expansão")
-st.write("Aplicação em construção.")  # página inicial completa: issue #25
+renderizar_veredito()
+renderizar_top(filtros)
+renderizar_links()
