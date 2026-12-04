@@ -1,0 +1,52 @@
+name: Pipeline IBGE
+
+# Agenda (segunda, 10:00 de Brasília) e disparo manual. Spec §7, §9.4, ADR-1.
+# O gatilho gravado em ops.execucao vem de GITHUB_EVENT_NAME (schedule -> agenda).
+on:
+  schedule:
+    - cron: '0 13 * * 1'
+  workflow_dispatch:
+    inputs:
+      fonte:
+        description: Fonte a coletar
+        type: choice
+        options: [bcb, ibge, todas]
+        default: ibge
+      full:
+        description: Carga completa (ignora os watermarks)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Um grupo só para os dois workflows: nunca rodam ao mesmo tempo, e o segundo espera.
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      # Agendado não tem inputs: cai no padrão do workflow.
+      FONTE: ${{ inputs.fonte || 'ibge' }}
+      FULL: ${{ inputs.full && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements.txt
+
+      - name: Rodar o pipeline
+        run: |
+          args=(--fonte "$FONTE")
+          if [ "$FULL" = "true" ]; then args+=(--full); fi
+          python -m src.pipeline "${args[@]}"

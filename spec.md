@@ -704,7 +704,7 @@ O desafio pede um workflow agendado que compare com o último período salvo, bu
 |---|---|---|
 | **BCB** | `0 12 * * 1-5` (dias úteis, 09:00 de Brasília) | Para cada série: de `max(data)` em `silver.fato_indicador_macro` **menos 10 dias** até hoje. A sobreposição cobre feriados e eventuais correções. Sem watermark, busca desde `data_inicio_carga` de `dim_indicador`, em janelas de 5 anos. |
 | **IBGE** | `0 13 * * 1` (toda segunda, 10:00 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita (nem `/metadados`). Sem watermark na silver, o indicador cai na carga completa. |
-| **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). |
+| **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). Existe **nos dois arquivos**, com o mesmo contrato: `gh workflow run ibge.yml -f full=false` roda o IBGE incremental sem precisar passar `fonte`, cujo padrão é a fonte do próprio workflow. Na execução agendada não há inputs, então vale a fonte do arquivo e `full=false`. O gatilho gravado é `manual` (`GITHUB_EVENT_NAME=workflow_dispatch`). |
 
 Em qualquer execução com dado novo, o pipeline segue bronze → silver → gold (§1.2). Sem dado novo, a gold é reconstruída do mesmo jeito (é barata) e a execução fica registrada em `ops.execucao` com 0 linhas novas, o que serve de prova de que o agendamento está vivo.
 
@@ -841,7 +841,12 @@ docker compose down               # apaga o banco de teste
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL`.
-3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências e rodam `python -m src.pipeline --fonte <fonte>`.
+3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências (Python 3.12, cache de pip) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
+   - `permissions: contents: read`; actions fixadas em tag de major (`actions/checkout@v4`, `actions/setup-python@v5`).
+   - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
+   - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
+   - `SUPABASE_DB_URL` vem de `secrets` e entra só como variável de ambiente do job. Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
+   - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
 
 ### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
