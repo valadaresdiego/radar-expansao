@@ -424,6 +424,8 @@ Seed: `academia` → 0,30 / 0,30 / 0,25 / 0,15 (`07_seed_pesos_ranking.sql`, `ON
 **`gold.fn_ranking(p_uf text DEFAULT NULL, p_regiao text DEFAULT NULL, p_pop_min int DEFAULT 100000, p_pop_max int DEFAULT 500000, p_vertical text DEFAULT 'academia')`**
 Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_regiao` a sigla da região (`N`, `NE`, `SE`, `S`, `CO`). Os dois nulos significam Brasil. São dois parâmetros, e não um só, porque `SE` é ao mesmo tempo a sigla de Sergipe e a do Sudeste.
 
+Arquivo `00_ddl/09_fn_ranking.sql` (`CREATE OR REPLACE`). Lê só `gold.indicadores_municipio` e `gold.pesos_ranking`. Devolve as colunas de `gold.ranking_expansao` menos `recorte_tipo` e `recorte`, ordenadas por `posicao`. Se a vertical não tiver os quatro critérios em `gold.pesos_ranking`, a função devolve 0 linhas: não há score sem peso, e o ausente não vira zero. Nenhum peso fica escrito no SQL.
+
 **`gold.ranking_expansao`** — o ranking do cliente (nome exigido pelo desafio). Materialização de `fn_ranking` com a faixa padrão para 33 recortes: Brasil, 5 regiões e 27 UFs
 | Coluna | Tipo | Nota |
 |---|---|---|
@@ -610,14 +612,17 @@ Quem falha no item 3 aparece na lista "sem dados suficientes" com `motivo_exclus
 
 ### 5.4 Score
 Dentro do conjunto elegível:
-- `pctl_x = percent_rank() OVER (ORDER BY x) × 100` para cada indicador. Com um único elegível, percentil = 100.
+- `pctl_x = percent_rank() OVER (ORDER BY x) × 100` para cada indicador: `populacao` → `pctl_populacao`, `pib_per_capita` → `pctl_pib_pc`, `cagr_pop_pct` → `pctl_cresc_pop`, `cresc_real_pib_pc_pct` → `pctl_dinamismo`. Com um único elegível, percentil = 100 (o `percent_rank` daria 0). Empates recebem o mesmo percentil.
 - `contrib_x = peso_x × pctl_x` (pesos de `gold.pesos_ranking`).
 - `score = Σ contrib_x` (0 a 100).
+- Arredondamento: `pctl_x = round(·, 2)`, `contrib_x = round(peso_x × pctl_x, 2)` e `score` = soma das contribuições já arredondadas. Assim o score é exatamente a soma do que a tela mostra. Se cada contribuição e o score fossem arredondados separadamente, a diferença poderia chegar a 0,025 e passar do limite de 0,01 da checagem (§11).
 
 ### 5.5 Posição
 `row_number() OVER (ORDER BY score DESC, populacao DESC, municipio_id)`. O desempate fixo garante que a mesma entrada produza sempre a mesma ordem (R5).
 
 `gold.ranking_expansao` = `fn_ranking()` (Brasil) ∪ `fn_ranking(p_regiao => r)` para as 5 regiões ∪ `fn_ranking(p_uf => uf)` para as 27 UFs, com a faixa 100–500 mil.
+
+Arquivo `20_gold/02_ranking_expansao.sql` (`TRUNCATE` + `INSERT`, depois de `01_indicadores_municipio.sql`). Os recortes vêm de `silver.dim_regiao` e `silver.dim_uf`. Um recorte sem município elegível fica sem linhas, e isso não é erro. Exemplo real: o DF tem um único município, Brasília, com cerca de 2,9 milhões de habitantes, acima da faixa. Com `radar.execucao_id`, grava a etapa `gold / ranking_expansao` em `ops.execucao_etapa`, com `linhas_inseridas` e, em `detalhe`, `<n> de <m> recortes com municípios elegíveis; sem elegíveis: <tipo>:<recorte>, …`.
 
 ### 5.6 Termômetro
 Base: `silver.fato_indicador_macro`. "Valor base" = último valor com `data ≤ data_atual − intervalo`.
@@ -909,7 +914,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest (`tests/test_limpeza.py`), com `limpar_valor` de `src/transformacao/limpeza.py`, espelho da regex usada no SQL; o mesmo teste confere que o `.sql` contém exatamente `PADRAO_VALOR_NUMERICO` |
 | Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG (853 municípios) com 22 e 23 períodos cabe em 1 grupo (19.619 ≤ 20.000) e com 24 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
-| Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe) | pytest contra `TEST_DB_URL` |
+| Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
 | Conferência manual (PRD §12) | Top 10 mais populosos de MG e Selic atual iguais aos sites do IBGE e do BCB | checklist na entrega |
 
