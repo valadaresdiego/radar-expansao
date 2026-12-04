@@ -97,6 +97,11 @@ ORDER BY coletado_em DESC, id DESC
 LIMIT 1
 """
 
+SQL_WATERMARK_MUNICIPAL = "SELECT max(ano)::text FROM silver.fato_indicador_municipal WHERE indicador = %s"
+SQL_WATERMARK_MACRO = (
+    "SELECT to_char(max(data), 'YYYYMM') FROM silver.fato_indicador_macro WHERE indicador = %s"
+)
+
 SQL_INSERIR_AGREGADO = """
 INSERT INTO bronze.ibge_agregados
     (execucao_id, fonte, endpoint, parametros, url, http_status, payload, payload_hash,
@@ -193,6 +198,29 @@ def listar_periodos(agregado: int, *, sessao: requests.Session | None = None) ->
     """IDs dos períodos disponíveis (``GET /api/v3/agregados/{agregado}/periodos``), em ordem."""
     resposta = obter_json(f"{IBGE_URL_BASE}{ENDPOINT_AGREGADOS}/{agregado}/periodos", sessao=sessao)
     return [str(periodo["id"]) for periodo in resposta.json]
+
+
+def ler_watermark(conn: psycopg.Connection, indicador: IndicadorIbge) -> str | None:
+    """Último período do indicador na silver, no formato do ``/periodos`` (``2026`` ou ``202610``).
+
+    Municipal: ``max(ano)`` de ``fato_indicador_municipal``; macro (IPCA): ``max(data)`` de
+    ``fato_indicador_macro`` como ``AAAAMM``. ``None`` se a silver ainda não tem o indicador.
+    """
+    sql = SQL_WATERMARK_MUNICIPAL if indicador.escopo == particionador.ESCOPO_MUNICIPAL else SQL_WATERMARK_MACRO
+    return conn.execute(sql, (indicador.indicador,)).fetchone()[0]
+
+
+def selecionar_periodos_novos(disponiveis: list[str], watermark: str | None) -> list[str]:
+    """Períodos a buscar: os posteriores ao ``watermark`` mais o próprio ``watermark`` (revisões).
+
+    Sem watermark, todos. Sem nenhum período posterior, ``[]``: não há dado novo e o
+    watermark sozinho não justifica chamada. A ordem de ``disponiveis`` é mantida.
+    """
+    if watermark is None:
+        return list(disponiveis)
+    if not any(int(p) > int(watermark) for p in disponiveis):
+        return []
+    return [p for p in disponiveis if int(p) >= int(watermark)]
 
 
 def conferir_metadados(
@@ -336,6 +364,7 @@ def coletar_agregado(
     *,
     sessao: requests.Session | None = None,
     pausa: float | None = None,
+    incremental: bool = False,
 ) -> ResultadoColeta:
     """Coleta um indicador do IBGE Agregados (ex.: ``populacao_estimada``, ``ipca_mensal``).
 
@@ -348,6 +377,10 @@ def coletar_agregado(
     500 ou timeout → bisseção dos períodos; período único → mesorregiões da UF. Partição que
     falha mesmo assim vai para ``resultado.falhas`` e as demais seguem (a execução fica
     ``parcial``, issue #12). ``ErroColeta`` em ``/periodos`` propaga. Sem commit/rollback.
+
+    ``incremental=True`` (só vale com ``periodos=None``): compara ``/periodos`` com o watermark da
+    silver (``ler_watermark``) e busca os períodos novos mais o último já carregado. Sem período
+    novo, só ``/periodos`` é chamado (nem ``/metadados``, nem dados). Sem watermark = carga completa.
     """
     ind = ler_indicador_ibge(conn, indicador)
     if ind.escopo == particionador.ESCOPO_MUNICIPAL:
@@ -363,9 +396,14 @@ def coletar_agregado(
     )
     if periodos is None:
         coletor.esperar()
-        coletor.resultado.avisos += conferir_metadados(conn, ind, sessao=coletor.sessao)
+        disponiveis = listar_periodos(ind.agregado, sessao=coletor.sessao)
+        periodos = selecionar_periodos_novos(disponiveis, ler_watermark(conn, ind) if incremental else None)
+        if not periodos:
+            logger.info("IBGE %s (%s/%s): sem período novo, nenhuma chamada de dados",
+                        indicador, ind.agregado, ind.variavel)
+            return coletor.resultado
         coletor.esperar()
-        periodos = listar_periodos(ind.agregado, sessao=coletor.sessao)
+        coletor.resultado.avisos += conferir_metadados(conn, ind, sessao=coletor.sessao)
     for particao in particionador.planejar_particoes(
         ind.agregado, ind.variavel, municipios_por_uf, periodos,
         escopo=ind.escopo, classificacao=ind.classificacao,

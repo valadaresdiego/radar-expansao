@@ -70,13 +70,6 @@ def escrever_checagem_gold(pasta_sql, arquivo, checagem, *, bloqueante=True, pas
     )
 
 
-@pytest.fixture
-def sem_pastas_sql(monkeypatch, tmp_path):
-    """``sql/`` vazio: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
-    monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
-    return tmp_path
-
-
 # --- unitários (sem banco) -----------------------------------------------------
 
 
