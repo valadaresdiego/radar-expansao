@@ -732,7 +732,7 @@ Teste dos 30 segundos (Contexto, Etapa 7): o diretor de expansão abre o link e 
 | Municípios | `pages/3_Municipios.py` | Etapa 7 | Tabela pesquisável de `gold.indicadores_municipio` (população, PIB, PIB per capita, crescimento, cada um com o ano) e cartão do município selecionado |
 | Brasil por região | `pages/4_Brasil_por_Regiao.py` | M5 | Barras por região com contagem e % de municípios de PIB pc alto |
 | Termômetro | `pages/5_Termometro.py` | E1–E3, C3 | Veredito, 3 cartões de sinal (valor atual, base, regra) e gráficos mensais de Selic, dólar e IPCA a partir de `gold.contexto_macro` |
-| Status do pipeline | `pages/6_Status.py` | R9 | Últimas execuções, linhas por camada, nulos, checagens |
+| Status do pipeline | `pages/6_Status.py` | R9 | Últimas execuções, linhas por camada, nulos, checagens, tamanho do banco |
 
 Comportamentos:
 - **Filtros globais:** região (padrão "Todas"), UF (padrão MG, ou "Todas"; a lista mostra só as UFs da região escolhida) e faixa de população (padrão 100–500 mil). Com a faixa padrão a tela lê `gold.ranking_expansao` filtrando `recorte_tipo`/`recorte`. Com outra faixa, chama `gold.fn_ranking(p_uf, p_regiao, p_pop_min, p_pop_max)`.
@@ -742,6 +742,8 @@ Comportamentos:
 - **Filtro vazio:** mensagem "Nenhum município nesta faixa" e sugestão de ampliar a faixa.
 - **Formatação:** números no padrão brasileiro (`1.234,5`), percentuais com 1 casa.
 - Gráficos com `plotly`.
+
+**Página Status (issue #31).** Não usa os filtros globais (só o banner de frescor). Mostra a data da última execução `sucesso`, o tamanho do banco (`pg_database_size`) contra o limite de 500 MB do Supabase free (aviso a partir de 80%), as últimas 20 execuções (início, duração, gatilho, escopo, modo e status colorido) e, para a execução escolhida (padrão: a mais recente), o que falhou (erro da execução, partições com erro e checagens reprovadas, bloqueantes em vermelho), as etapas por camada e tabela (linhas inseridas, atualizadas, descartadas, nulos por indicador) e todas as checagens gravadas em `ops.checagem_qualidade`, reprovadas e bloqueantes primeiro, sem lista fixa de nomes. Execução `parcial` ganha um aviso próprio. Lê só `ops` via `dados.py`; nunca bronze/silver.
 
 **Base comum das páginas (issue #24).**
 - **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()`.
