@@ -756,6 +756,15 @@ Comportamentos:
 - **Página Início (`main.py`, issue #25):** de cima para baixo, sem clique: título, veredito do termômetro (`:cor[veredito]`, cor de `CORES_VEREDITO`) com a contagem de sinais favoráveis/desfavoráveis e os 3 sinais resumidos; "Cidades para priorizar" com o top 5 do filtro atual (padrão MG, 100 a 500 mil; o título mostra UF, região ou Brasil), cada cidade com posição, nome, população, nota final e o principal motivo (`Destaque: <nome do critério> (nota N de 100)`, do critério de maior contribuição via `identificar_criterio_principal`); linha dos pesos lida de `gold.pesos_ranking`; links para as demais páginas (`st.page_link`, ou texto com o nome do menu se a página ainda não existe). Filtro sem município mostra a mensagem de filtro vazio; sem veredito na gold, um aviso informativo; ausente aparece como `—`.
 - **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`.
 
+**Página Ranking (issue #26, `pages/1_Ranking.py`).**
+- Dados: `dados.calcular_ranking(uf, regiao, pop_min, pop_max)`, `dados.ler_sem_dados(...)` e `dados.ler_pesos()`; nenhum SQL, peso ou fórmula na página.
+- Tabela top 10 (colunas: posição, município, UF, principal motivo, nota de cada critério, nota final; números pt-BR com 1 casa). Top 5 destacado com fundo e com "★" na posição, para não depender só de cor.
+- Barras horizontais empilhadas (plotly, `separators=",."`) das 4 contribuições (`contrib_*`) com a nota final escrita no fim de cada barra; a soma dos segmentos é a nota final (§5.4). Uma cor fixa por critério.
+- "Fonte · ano" dos indicadores (`legenda_fonte`) logo abaixo do gráfico, com as janelas de crescimento (`janela_pop`, `janela_pib`).
+- "Sem dados suficientes": tabela município, UF, população (`—` se ausente) e `motivo_exclusao`; sem nota. Filtro sem elegíveis: `renderizar_filtro_vazio()`, e a lista de excluídos e o bloco explicativo continuam na tela.
+- "Como o ranking é calculado": os 5 itens acima, com a faixa de população do filtro e os pesos lidos de `gold.pesos_ranking` (formatados por `formatar_peso`); sem pesos no banco, aviso em vez de texto. Limitações: sem concorrência, PIB com ~2 anos de atraso, PIB per capita ≠ renda.
+- Cada bloco é uma função `renderizar_*` chamada no fim do arquivo, para as issues #36 (pesos ajustáveis), #37 (CSV) e #38 (mapa) acrescentarem blocos.
+
 ---
 
 ## 9. Stack, estrutura e como rodar

@@ -1,0 +1,275 @@
+"""Página Ranking, src/app/pages/1_Ranking.py (issue #26, spec.md §8), com ``AppTest`` e dados falsos.
+
+Sem banco e sem rede: ``dados.executar_consulta`` devolve DataFrames fixos conforme o SQL pedido.
+"""
+
+import base64
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.io as pio
+import pytest
+import streamlit as st
+from streamlit.testing.v1 import AppTest
+
+from src.app import componentes as c
+from src.app import dados
+
+RAIZ = Path(__file__).resolve().parents[1]
+PASTA_APP = RAIZ / "src" / "app"
+PAGINA = PASTA_APP / "pages" / "1_Ranking.py"
+
+RECORTES = pd.DataFrame(
+    [("SE", "Sudeste", "MG"), ("SE", "Sudeste", "SP"), ("S", "Sul", "RS")],
+    columns=["regiao_sigla", "regiao_nome", "uf_sigla"],
+)
+PESOS = {"populacao": 0.30, "pib_per_capita": 0.30, "crescimento_pop": 0.25, "dinamismo": 0.15}
+COLUNAS_PCTL = {"pctl_populacao": "populacao", "pctl_pib_pc": "pib_per_capita",
+                "pctl_cresc_pop": "crescimento_pop", "pctl_dinamismo": "dinamismo"}
+COLUNAS_CONTRIB = {"contrib_populacao": "populacao", "contrib_pib_pc": "pib_per_capita",
+                   "contrib_cresc_pop": "crescimento_pop", "contrib_dinamismo": "dinamismo"}
+
+
+def fabricar_ranking(n: int, uf: str = "MG") -> pd.DataFrame:
+    """``n`` municípios fictícios: notas decrescentes; score = soma das contribuições (como a gold)."""
+    linhas = []
+    for i in range(n):
+        pctl = {col: round(100 - 7 * i - k * 3, 2) for k, col in enumerate(COLUNAS_PCTL)}
+        contrib = {
+            cc: round(PESOS[crit] * pctl[cp], 2)
+            for (cp, _), (cc, crit) in zip(COLUNAS_PCTL.items(), COLUNAS_CONTRIB.items())
+        }
+        linhas.append(
+            {
+                "posicao": i + 1, "municipio_id": f"31{i:05d}", "nome": f"Cidade {i + 1}", "uf_sigla": uf,
+                "regiao_sigla": "SE", "score": round(sum(contrib.values()), 2), **pctl, **contrib,
+                "populacao": 400000 - i * 10000, "ano_populacao": 2026, "cagr_pop_pct": 1.5, "janela_pop": "Censo 2022 → 2026",
+                "pib_per_capita": 45000.0, "ano_pib": 2023, "cresc_real_pib_pc_pct": 3.0, "janela_pib": "2020 → 2023",
+                "fonte_populacao": "IBGE, tabela 6579, estimativa 2026", "fonte_pib": "IBGE, tabela 5938, PIB 2023",
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+SEM_DADOS = pd.DataFrame(
+    [("5101837", "Cidade Sem Censo", "MT", "CO", 150000, 2026, "sem Censo 2022; sem PIB 2023")],
+    columns=["municipio_id", "nome", "uf_sigla", "regiao_sigla", "populacao", "ano_populacao", "motivo_exclusao"],
+)
+
+
+@pytest.fixture(autouse=True)
+def limpar_cache():
+    st.cache_data.clear()
+    yield
+    st.cache_data.clear()
+
+
+@pytest.fixture
+def banco_falso(monkeypatch):
+    """Estado mutável: o teste troca ``ranking``, ``sem_dados`` e ``pesos`` e reexecuta a página."""
+    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    estado = {
+        "ranking": fabricar_ranking(12),
+        "sem_dados": SEM_DADOS.copy(),
+        "pesos": dict(PESOS),
+        "chamadas": [],
+    }
+
+    def executar(sql, params=None):
+        if sql == dados.SQL_FAIXA_PADRAO:
+            return pd.DataFrame({"pop_min": [100000], "pop_max": [500000]})
+        if sql == dados.SQL_RECORTES:
+            return RECORTES.copy()
+        if sql == dados.SQL_FRESCOR:
+            return pd.DataFrame([{"ultimo_sucesso_em": ontem, "ultima_status": "sucesso",
+                                  "ultima_iniciado_em": ontem, "ultima_finalizado_em": ontem}])
+        if sql == dados.SQL_PESOS:
+            return pd.DataFrame({"criterio": list(estado["pesos"]), "peso": list(estado["pesos"].values())})
+        if sql == dados.SQL_SEM_DADOS:
+            return estado["sem_dados"].copy()
+        if sql in (dados.SQL_RANKING, dados.SQL_FN_RANKING):
+            estado["chamadas"].append((sql, dict(params)))
+            return estado["ranking"].copy()
+        raise AssertionError(f"consulta inesperada: {sql[:60]}")
+
+    monkeypatch.setattr(dados, "executar_consulta", executar)
+    monkeypatch.syspath_prepend(str(PASTA_APP))  # o que o "streamlit run" faz
+    return estado
+
+
+def rodar() -> AppTest:
+    return AppTest.from_file(str(PAGINA), default_timeout=30).run()
+
+
+def textos(app) -> str:
+    return "\n".join(m.value for m in app.markdown)
+
+
+def valores(eixo) -> list:
+    """Valores de um eixo: lista comum ou array binário (``{"dtype", "bdata"}``) do plotly 6."""
+    if isinstance(eixo, dict):
+        return np.frombuffer(base64.b64decode(eixo["bdata"]), dtype=eixo["dtype"]).tolist()
+    return list(eixo)
+
+
+def figura(app) -> go.Figure:
+    """Figura enviada ao navegador (o JSON usa arrays binários; ``from_json`` os decodifica)."""
+    return pio.from_json(app.get("plotly_chart")[0].proto.spec)
+
+
+# --- Tabela, destaque e gráfico -----------------------------------------------------------------
+
+
+def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
+    app = rodar()
+    assert not app.exception
+    tabela = app.dataframe[0].value
+    assert len(tabela) == 10  # 12 elegíveis, só o top 10
+    assert list(tabela.columns) == [
+        "Posição", "Município", "UF", "Principal motivo",
+        "Tamanho de mercado", "Poder de compra", "Crescimento populacional", "Dinamismo econômico", "Nota final",
+    ]
+    assert tabela["Posição"].tolist()[:6] == ["★ 1º", "★ 2º", "★ 3º", "★ 4º", "★ 5º", "6º"]
+    primeira = banco_falso["ranking"].iloc[0]
+    assert tabela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
+    assert tabela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
+    assert tabela["Principal motivo"][0] in {"Tamanho de mercado", "Poder de compra"}
+
+
+def test_soma_das_barras_e_a_nota_final(banco_falso):
+    app = rodar()
+    fig = figura(app)
+    barras = [t for t in fig.data if t.type == "bar"]
+    assert [t.name for t in barras] == [crit.nome for crit in c.CRITERIOS.values()]
+    ranking = banco_falso["ranking"].head(10)
+    for i, score in enumerate(ranking["score"]):
+        soma = sum(valores(t.x)[i] for t in barras)
+        assert soma == pytest.approx(score, abs=0.011)
+    rotulos = next(t for t in fig.data if t.type == "scatter").text
+    assert rotulos[0] == c.formatar_numero(ranking["score"].iloc[0], 1)
+    assert fig.layout.separators == ",."
+
+
+def test_fonte_e_ano_dos_indicadores_visiveis(banco_falso):
+    legendas = "\n".join(x.value for x in rodar().caption)
+    assert "Fonte: IBGE, tabela 6579, estimativa 2026 · ano 2026" in legendas
+    assert "Fonte: IBGE, tabela 5938, PIB 2023 · ano 2023" in legendas
+    assert "Censo 2022 → 2026" in legendas and "2020 → 2023" in legendas
+
+
+# --- Filtros ------------------------------------------------------------------------------------
+
+
+def test_filtros_atualizam_tabela_grafico_e_excluidos(banco_falso):
+    app = rodar()
+    sql, params = banco_falso["chamadas"][-1]
+    assert sql == dados.SQL_RANKING and params == {"recorte_tipo": "uf", "recorte": "MG"}
+
+    banco_falso["ranking"] = fabricar_ranking(3, uf="RS")
+    banco_falso["sem_dados"] = SEM_DADOS.assign(nome="Outra Cidade Sem Dados", uf_sigla="RS")
+    next(s for s in app.sidebar.selectbox if s.label == "UF").set_value("RS").run()
+
+    assert banco_falso["chamadas"][-1][1] == {"recorte_tipo": "uf", "recorte": "RS"}
+    assert len(app.dataframe[0].value) == 3
+    assert set(app.dataframe[0].value["UF"]) == {"RS"}
+    assert len(valores(figura(app).data[0].y)) == 3
+    assert app.dataframe[1].value["Município"].tolist() == ["Outra Cidade Sem Dados"]
+
+
+def test_outra_faixa_chama_fn_ranking(banco_falso):
+    app = rodar()
+    next(n for n in app.sidebar.number_input if n.label.startswith("População mínima")).set_value(50).run()
+    sql, params = banco_falso["chamadas"][-1]
+    assert sql == dados.SQL_FN_RANKING
+    assert params == {"uf": "MG", "regiao": None, "pop_min": 50000, "pop_max": 500000}
+
+
+def test_filtro_sem_resultado_sugere_ampliar_a_faixa(banco_falso):
+    banco_falso["ranking"] = fabricar_ranking(0)
+    app = rodar()
+    assert not app.exception
+    assert [i.value for i in app.info] == [c.MENSAGEM_FILTRO_VAZIO]
+    assert "Nenhum município nesta faixa" in app.info[0].value and "Amplie a faixa" in app.info[0].value
+    assert not app.get("plotly_chart")
+    assert len(app.dataframe) == 1  # só a lista de excluídos
+    assert "Como o ranking é calculado" in [s.value for s in app.subheader]  # o bloco continua
+
+
+# --- Sem dados suficientes ----------------------------------------------------------------------
+
+
+def test_lista_sem_dados_mostra_motivo_e_nunca_nota(banco_falso):
+    app = rodar()
+    excluidos = app.dataframe[1].value
+    assert excluidos["Município"].tolist() == ["Cidade Sem Censo"]
+    assert excluidos["Motivo"].tolist() == ["sem Censo 2022; sem PIB 2023"]
+    assert not any("nota" in col.lower() for col in excluidos.columns)
+    assert "Cidade Sem Censo" not in app.dataframe[0].value["Município"].tolist()
+
+
+def test_populacao_e_motivo_ausentes_viram_traco(banco_falso):
+    banco_falso["sem_dados"] = SEM_DADOS.assign(populacao=None, motivo_exclusao=None)
+    excluidos = rodar().dataframe[1].value
+    assert excluidos["População"].tolist() == ["—"] and excluidos["Motivo"].tolist() == ["—"]
+
+
+def test_sem_excluidos(banco_falso):
+    banco_falso["sem_dados"] = SEM_DADOS.iloc[0:0]
+    app = rodar()
+    assert len(app.dataframe) == 1
+    assert any("Todos os municípios do filtro têm os quatro indicadores" in x.value for x in app.caption)
+
+
+# --- "Como o ranking é calculado" ---------------------------------------------------------------
+
+
+def test_explicacao_usa_os_pesos_da_gold(banco_falso):
+    app = rodar()
+    assert "Como o ranking é calculado" in [s.value for s in app.subheader]
+    texto = textos(app)
+    for item in ("**1. Quem entra.**", "**2. Os quatro critérios", "**3. Nota de 0 a 100", "**4. Nota final.**", "**5. Limitações.**"):
+        assert item in texto
+    assert "100 mil a 500 mil habitantes" in texto
+    assert "Tamanho de mercado** (30%)" in texto and "Crescimento populacional** (25%)" in texto
+    assert "30% × nota de tamanho de mercado + 30% × nota de poder de compra" in texto
+    assert "concorrência" in texto and "2 anos de atraso" in texto and "não é renda" in texto
+
+
+def test_mudar_peso_no_banco_muda_o_texto_sem_mexer_no_codigo(banco_falso):
+    antes = textos(rodar())
+    banco_falso["pesos"] = {"populacao": 0.40, "pib_per_capita": 0.20, "crescimento_pop": 0.25, "dinamismo": 0.15}
+    st.cache_data.clear()
+    depois = textos(rodar())
+    assert "Tamanho de mercado** (30%)" in antes
+    assert "Tamanho de mercado** (40%)" in depois and "Poder de compra** (20%)" in depois
+    assert "40% × nota de tamanho de mercado" in depois
+
+
+def test_sem_pesos_avisa_em_vez_de_inventar(banco_falso):
+    banco_falso["pesos"] = {}
+    app = rodar()
+    assert not app.exception
+    assert any("pesos do ranking não estão disponíveis" in w.value for w in app.warning)
+    assert "**2. Os quatro critérios" not in textos(app)
+
+
+def test_pagina_nao_tem_peso_nem_sql_fixos():
+    fonte = PAGINA.read_text(encoding="utf-8")
+    assert "0.30" not in fonte and "0.25" not in fonte and "0.15" not in fonte
+    assert "SELECT " not in fonte and "psycopg" not in fonte  # SQL só em dados.py
+    assert "bronze" not in fonte and "silver" not in fonte
+
+
+def test_sem_banco_mostra_erro_amigavel(monkeypatch):
+    def falhar(sql, params=None):
+        raise dados.psycopg.OperationalError("connection failed")
+
+    monkeypatch.setattr(dados, "executar_consulta", falhar)
+    monkeypatch.syspath_prepend(str(PASTA_APP))
+    app = rodar()
+    assert not app.exception
+    assert app.error[0].value == c.MENSAGEM_ERRO_BANCO
+    assert not app.title
