@@ -25,6 +25,7 @@ TABELAS_GOLD = (
     "termometro_sinal",
     "termometro_veredito",
     "vw_regiao_pib_alto",
+    "vw_fonte_indicador_macro",
 )
 TABELAS_OPS = ("execucao", "execucao_etapa", "checagem_qualidade")
 TABELAS_PROIBIDAS = (
@@ -133,3 +134,30 @@ def test_ddl_nao_tem_senha():
     """A senha é definida à mão no deploy (#32); fora dos comentários, o SQL não fala em senha."""
     sem_comentarios = re.sub(r"--[^\n]*", "", ARQUIVO_ROLE.read_text(encoding="utf-8"))
     assert not re.search(r"PASSWORD|ENCRYPTED|SENHA", sem_comentarios, re.IGNORECASE)
+
+
+def test_fonte_macro_legivel_sem_acesso_a_silver(conn_teste):
+    """#65: a view gold lê silver.dim_indicador com os direitos do dono; a radar_app não ganha a silver."""
+    linhas = dict(
+        consultar_como_radar_app(conn_teste, "SELECT indicador, rotulo FROM gold.vw_fonte_indicador_macro")
+    )
+    assert linhas == {
+        "selic_meta": "BCB/SGS 432",
+        "dolar": "BCB/SGS 10813",
+        "ipca_mensal": "IBGE 7060",
+        "ipca_12m": "IBGE 7060",
+    }
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        consultar_como_radar_app(conn_teste, "SELECT 1 FROM silver.dim_indicador LIMIT 1")
+
+
+def test_fonte_macro_vem_do_catalogo(conn_teste):
+    """Os códigos seguem silver.dim_indicador: mudar o catálogo muda a view (nada fixo na gold)."""
+    conn_teste.execute("UPDATE silver.dim_indicador SET serie_sgs = 999 WHERE indicador = 'selic_meta'")
+    rotulos = dict(consultar_como_radar_app(conn_teste, "SELECT indicador, rotulo FROM gold.vw_fonte_indicador_macro"))
+    assert rotulos["selic_meta"] == "BCB/SGS 999"
+
+
+def test_fonte_macro_so_tem_indicadores_macro(conn_teste):
+    indicadores = {l[0] for l in consultar_como_radar_app(conn_teste, "SELECT indicador FROM gold.vw_fonte_indicador_macro")}
+    assert "populacao_estimada" not in indicadores and "pib" not in indicadores

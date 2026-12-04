@@ -35,9 +35,9 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | M3 | Maior PIB per capita | `gold.indicadores_municipio.pib_per_capita` | Mercado da UF |
 | M4 | Cidades médias com PIB pc acima da média da UF | `gold.indicadores_municipio.acima_media_uf` | Mercado da UF |
 | M5 | Região com mais municípios de PIB pc alto | `gold.vw_regiao_pib_alto` | Brasil por região |
-| E1 | Selic subiu ou caiu em 12 meses | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
-| E2 | IPCA acelerando ou desacelerando | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
-| E3 | Dólar subiu | `gold.contexto_macro`, `gold.termometro_sinal` | Termômetro |
+| E1 | Selic subiu ou caiu em 12 meses | `gold.contexto_macro`, `gold.termometro_sinal`, `gold.vw_fonte_indicador_macro` (fonte, R7) | Termômetro |
+| E2 | IPCA acelerando ou desacelerando | `gold.contexto_macro`, `gold.termometro_sinal`, `gold.vw_fonte_indicador_macro` (fonte, R7) | Termômetro |
+| E3 | Dólar subiu | `gold.contexto_macro`, `gold.termometro_sinal`, `gold.vw_fonte_indicador_macro` (fonte, R7) | Termômetro |
 | C1 | Top 10 de potencial na UF | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
 | C2 | Top 5 para abrir no próximo ano | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
 | C3 | Expandir agora ou esperar | `gold.termometro_veredito` | Termômetro |
@@ -444,6 +444,8 @@ Notas de `gold.ranking_expansao`: sem coluna `vertical` (na v1 só existe `acade
 
 **`gold.vw_regiao_pib_alto`** (view, M5; `00_ddl/08_vw_regiao_pib_alto.sql`): `regiao_nome`, `municipios`, `municipios_pib_pc_alto`, `pct_pib_pc_alto`. `municipios` conta os municípios da região **com PIB per capita calculado** (o mesmo universo do P75) e é o denominador de `pct_pib_pc_alto` (0–100, 2 casas). Município sem PIB per capita (ex.: 5101837) fica fora da conta.
 
+**`gold.vw_fonte_indicador_macro`** (view, fonte dos indicadores macro para a legenda do Termômetro, PRD R7; `00_ddl/11_vw_fonte_indicador_macro.sql`): `indicador`, `fonte`, `codigo`, `rotulo`, uma linha por indicador de `silver.dim_indicador` com `escopo = 'macro'` (`selic_meta`, `dolar`, `ipca_mensal`, `ipca_12m`). `codigo` é a série do SGS (BCB) ou o agregado (IBGE); `rotulo` é o texto pronto: `BCB/SGS 432`, `BCB/SGS 10813`, `IBGE 7060`. Os códigos moram só em `dim_indicador` (§13.3): o app não guarda nenhum. Escolhida a view (e não coluna `fonte_*` em `contexto_macro`/`termometro_sinal`) porque a fonte é atributo do indicador, não do mês, e assim não muda o schema das tabelas reconstruídas. A view pertence a quem roda a DDL e executa com os direitos do dono (sem `security_invoker`): a `radar_app` lê a view e continua sem acesso à `silver` (§13.2). O `SELECT` vem do `ALTER DEFAULT PRIVILEGES` do arquivo da role, que roda antes (ordem alfabética).
+
 **`gold.contexto_macro`** — uma linha por mês, com a evolução de Selic, câmbio e IPCA (nome exigido pelo desafio; base dos gráficos de 24 meses)
 | Coluna | Tipo | Nota |
 |---|---|---|
@@ -744,7 +746,7 @@ Comportamentos:
 - Gráficos com `plotly`.
 
 **Base comum das páginas (issue #24).**
-- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()`.
+- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_fontes_macro()` (`{indicador: rotulo}` de `gold.vw_fonte_indicador_macro`, para a legenda de fonte do Termômetro), `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()`.
 - **Faixa padrão** = os `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`, como a checagem `ranking_recortes_elegiveis`), sem repetir os números no Python. `calcular_ranking` lê `gold.ranking_expansao` quando a faixa é a padrão e chama `gold.fn_ranking` nos demais casos; os dois caminhos devolvem as mesmas colunas (o ranking mais população, PIB per capita, crescimento e dinamismo, cada um com ano e fonte).
 - **Listas dos filtros** vêm de `gold.indicadores_municipio` (`ler_recortes`), porque o app não lê `silver.dim_*`: regiões na ordem do IBGE (1º dígito do código do município), UFs em ordem alfabética.
 - **"Sem dados suficientes"** (`ler_sem_dados`): municípios do recorte com `dados_suficientes` falso ou nulo e população na faixa. Quem não tem população entra sempre, porque sem o número não dá para dizer que está fora da faixa.
@@ -973,7 +975,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 ### 13.2 Segurança
 - Schemas fora da lista de schemas expostos do PostgREST. Nada é acessível pela chave `anon` do Supabase.
 - Role `radar_app` com `USAGE` em `gold` e `ops` e `SELECT` nas tabelas, mais `EXECUTE` em `gold.fn_ranking`. Sem acesso a `bronze` e `silver`.
-  - DDL em `00_ddl/10_role_radar_app.sql`, idempotente: `CREATE ROLE radar_app LOGIN` dentro de um bloco `DO` que consulta `pg_roles` (role é do cluster); `GRANT SELECT ON ALL TABLES` em `gold` e `ops` (inclui a view `vw_regiao_pib_alto`); `ALTER DEFAULT PRIVILEGES IN SCHEMA gold/ops GRANT SELECT ON TABLES`, para tabela nova criada pela role da DDL já nascer legível; `REVOKE ALL` em `bronze` e `silver` (desfaz GRANT manual por engano); `ALTER ROLE radar_app SET default_transaction_read_only = on`.
+  - DDL em `00_ddl/10_role_radar_app.sql`, idempotente: `CREATE ROLE radar_app LOGIN` dentro de um bloco `DO` que consulta `pg_roles` (role é do cluster); `GRANT SELECT ON ALL TABLES` em `gold` e `ops` (inclui as views `vw_regiao_pib_alto` e `vw_fonte_indicador_macro`; esta lê `silver.dim_indicador` com os direitos do dono da view, sem dar acesso à `silver` à role); `ALTER DEFAULT PRIVILEGES IN SCHEMA gold/ops GRANT SELECT ON TABLES`, para tabela nova criada pela role da DDL já nascer legível; `REVOKE ALL` em `bronze` e `silver` (desfaz GRANT manual por engano); `ALTER ROLE radar_app SET default_transaction_read_only = on`.
   - **Sem senha no SQL.** No deploy (issue #32) a senha é definida à mão no SQL Editor do Supabase (`ALTER ROLE radar_app PASSWORD '...'`) e a string de conexão vai só para os Secrets do Streamlit (`SUPABASE_DB_URL_APP`).
 - O pipeline usa a role `postgres` só no GitHub Actions e na máquina do engenheiro.
 - `.env` e `.streamlit/secrets.toml` no `.gitignore` (já estão).

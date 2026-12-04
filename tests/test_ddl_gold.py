@@ -149,6 +149,17 @@ def test_view_regiao_pib_alto_tem_as_colunas_da_spec(conn_teste):
     assert colunas == ["regiao_nome", "municipios", "municipios_pib_pc_alto", "pct_pib_pc_alto"]
 
 
+def test_view_fonte_indicador_macro_tem_as_colunas_da_spec(conn_teste):
+    colunas = [
+        l[0]
+        for l in conn_teste.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'gold' AND table_name = 'vw_fonte_indicador_macro' ORDER BY ordinal_position"
+        )
+    ]
+    assert colunas == ["indicador", "fonte", "codigo", "rotulo"]
+
+
 @pytest.mark.parametrize("tabela", sorted(COLUNAS_GOLD))
 def test_colunas_e_tipos_iguais_a_spec(conn_teste, tabela):
     colunas = dict(

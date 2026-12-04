@@ -143,6 +143,7 @@ def test_ranking_e_fn_ranking_tem_as_mesmas_colunas():
         (lambda: dados.ler_checagens("x"), "SQL_CHECAGENS", {"execucao_id": "x"}),
         (lambda: dados.ler_recortes(), "SQL_RECORTES", None),
         (lambda: dados.ler_regiao_pib_alto(), "SQL_REGIAO_PIB_ALTO", None),
+        (lambda: dados.ler_fontes_macro(), "SQL_FONTES_MACRO", None),
     ],
 )
 def test_funcoes_passam_valores_como_parametros(consultas, chamada, sql, params):
@@ -360,6 +361,15 @@ def test_contexto_macro_ultimos_meses(gold_sintetica):
     assert macro["mes"].iloc[-1] == date(2026, 12, 1)
     assert pd.isna(macro["ipca_mensal"].iloc[-1])  # mês sem IPCA divulgado: nulo, nunca zero
     assert len(dados.ler_contexto_macro(None)) == 36
+
+
+def test_fontes_macro_como_radar_app(gold_sintetica):
+    assert dados.ler_fontes_macro() == {
+        "dolar": "BCB/SGS 10813",
+        "ipca_12m": "IBGE 7060",
+        "ipca_mensal": "IBGE 7060",
+        "selic_meta": "BCB/SGS 432",
+    }
 
 
 def test_termometro(gold_sintetica):
