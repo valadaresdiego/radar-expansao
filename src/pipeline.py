@@ -10,14 +10,16 @@ fecha o registro com o status:
 
 - ``sucesso``: tudo certo;
 - ``parcial``: alguma partição ou série falhou na coleta, ou alguma checagem bloqueante
-  falhou (bloqueante da silver pula a gold, para ela não ser montada sobre dado ruim);
+  falhou (bloqueante da silver pula a gold, para ela não ser montada sobre dado ruim;
+  bloqueante da gold faz ROLLBACK e a gold anterior fica no ar);
 - ``falha``: exceção não tratada. Grava ``erro`` e o processo sai com código 1, para o
   GitHub Actions ficar vermelho. ``sucesso`` e ``parcial`` saem com 0.
 
 Transações: a conexão é aberta em ``autocommit``. Cada registro em ``ops`` é confirmado na
 hora, e cada indicador coletado fica em sua própria transação (``conn.transaction()``): se a
-coleta de um indicador quebra, só ele é desfeito. Se quem chama já abriu uma transação (os
-testes), os blocos viram savepoints.
+coleta de um indicador quebra, só ele é desfeito. A gold e as checagens dela rodam numa
+transação só (``reconstruir_gold``). Se quem chama já abriu uma transação (os testes), os
+blocos viram savepoints.
 
 Carga incremental (watermark) ainda não existe (issue #33): sem ``--full`` o pipeline
 também faz a carga completa; ``modo`` fica registrado como ``incremental``.
@@ -225,26 +227,63 @@ def executar_se_existir(
     return runner.executar_pasta(conn, caminho, {"execucao_id": execucao_id}, prefixo=prefixo)
 
 
+def coletar_checagens_se_existir(
+    conn: psycopg.Connection, pasta: str, execucao_id, prefixo: str
+) -> list[runner.ResultadoChecagem]:
+    """Resultado de ``sql/<pasta>/<prefixo>*.sql`` sem gravar nada; pasta que não existe → ``[]``."""
+    caminho = runner.PASTA_SQL / pasta
+    if not caminho.is_dir():
+        log.info("Pasta %s/ ainda não existe; nenhuma checagem a rodar", pasta)
+        return []
+    return runner.coletar_checagens(conn, caminho, prefixo, {"execucao_id": execucao_id})
+
+
+def reconstruir_gold(conn: psycopg.Connection, execucao_id) -> bool:
+    """Gold atômica (spec.md §1.3, §11): ``20_gold/`` e ``gold_*`` numa transação só.
+
+    Checagem bloqueante reprovada → ROLLBACK: o dashboard segue com a gold anterior. As
+    checagens são gravadas em ``ops`` depois, fora da transação, para o ROLLBACK não apagar o
+    registro da falha. O ROLLBACK também desfaz as etapas ``gold/*`` que os ``.sql`` gravaram,
+    então a falha ganha a etapa ``gold / transacao_gold`` com o motivo.
+    Devolve ``True`` se alguma checagem bloqueante falhou.
+    """
+    resultados: list[runner.ResultadoChecagem] = []
+    reprovadas: list[runner.ResultadoChecagem] = []
+    with conn.transaction():
+        executar_se_existir(conn, "20_gold", execucao_id)
+        resultados = coletar_checagens_se_existir(conn, "90_qualidade", execucao_id, prefixo="gold_")
+        reprovadas = [r for r in resultados if r.bloqueante and not r.passou]
+        if reprovadas:
+            raise psycopg.Rollback()  # desfaz só este bloco (vira savepoint se já há transação)
+    db.registrar_checagens(conn, execucao_id, "gold", resultados)
+    if not reprovadas:
+        return False
+    nomes = ", ".join(r.checagem for r in reprovadas)
+    log.warning("Checagem bloqueante da gold falhou (%s): ROLLBACK, a gold anterior foi mantida", nomes)
+    db.registrar_etapa(
+        conn,
+        execucao_id,
+        "gold",
+        "transacao_gold",
+        "falha",
+        detalhe=f"ROLLBACK: checagem bloqueante reprovada: {nomes}; a gold anterior foi mantida",
+    )
+    return True
+
+
 def executar_transformacao(conn: psycopg.Connection, execucao_id) -> bool:
     """Silver → checagens da silver → gold → checagens da gold (spec.md §1.2).
 
     Devolve ``True`` se alguma checagem bloqueante falhou. Bloqueante da silver que falha
-    pula a gold: o dashboard segue com a gold anterior (spec.md §11).
+    pula a gold; bloqueante da gold que falha desfaz a gold. Nos dois casos o dashboard segue
+    com a gold anterior (spec.md §11).
     """
     executar_se_existir(conn, "10_silver", execucao_id)
     executar_se_existir(conn, "90_qualidade", execucao_id, prefixo="silver_")
     if db.contar_checagens_bloqueantes_falhas(conn, execucao_id, "silver"):
         log.warning("Checagem bloqueante da silver falhou: a gold não será reconstruída")
         return True
-    # A gold e as checagens dela numa transação só (spec.md §1.3). O ROLLBACK quando uma
-    # checagem bloqueante falha é da issue #22.
-    with conn.transaction():
-        executar_se_existir(conn, "20_gold", execucao_id)
-        executar_se_existir(conn, "90_qualidade", execucao_id, prefixo="gold_")
-    if db.contar_checagens_bloqueantes_falhas(conn, execucao_id, "gold"):
-        log.warning("Checagem bloqueante da gold falhou")
-        return True
-    return False
+    return reconstruir_gold(conn, execucao_id)
 
 
 def finalizar_com_falha(

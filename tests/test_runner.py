@@ -301,3 +301,44 @@ def test_erro_no_banco_desfaz_a_pasta_inteira(conn_teste, tmp_path):
         "SELECT to_regclass('public.teste_runner_rollback'), to_regclass('public.teste_runner_nunca')"
     ).fetchone()
     assert criadas == (None, None)
+
+
+# --- coletar_checagens (contrato da gold, spec.md §11) ------------------------------------------
+
+
+@pytest.mark.integracao
+def test_coletar_checagens_devolve_linhas_em_ordem_com_parametros(conn_teste, tmp_path):
+    pasta = criar_pasta(
+        tmp_path,
+        {
+            "gold_02.sql": "SELECT 'b' AS checagem, false AS bloqueante, false AS passou, NULL::text AS detalhe;",
+            "gold_01.sql": (
+                "SELECT c AS checagem, true AS bloqueante, true AS passou,"
+                " current_setting('radar.execucao_id', true) AS detalhe"
+                " FROM (VALUES ('a1'), ('a2')) AS t(c) ORDER BY c;"
+            ),
+            "silver_01.sql": "SELECT 1/0;",  # outro prefixo: não roda
+        },
+    )
+
+    resultados = runner.coletar_checagens(conn_teste, pasta, "gold_", {"execucao_id": "f00d"})
+
+    assert resultados == [
+        runner.ResultadoChecagem("a1", True, True, "f00d", "gold_01.sql"),
+        runner.ResultadoChecagem("a2", True, True, "f00d", "gold_01.sql"),
+        runner.ResultadoChecagem("b", False, False, None, "gold_02.sql"),
+    ]
+
+
+@pytest.mark.integracao
+def test_coletar_checagens_erro_de_sql_diz_o_arquivo(conn_teste, tmp_path):
+    pasta = criar_pasta(tmp_path, {"gold_01.sql": "SELECT * FROM tabela_que_nao_existe;"})
+
+    with pytest.raises(runner.ErroExecucaoSql) as erro:
+        runner.coletar_checagens(conn_teste, pasta, "gold_")
+
+    assert erro.value.arquivo == "gold_01.sql"
+
+
+def test_coletar_checagens_sem_arquivos_devolve_vazio(tmp_path):
+    assert runner.coletar_checagens(ConexaoFalsa(), criar_pasta(tmp_path, {}), "gold_") == []

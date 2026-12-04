@@ -17,6 +17,7 @@ from src import config
 log = logging.getLogger(__name__)
 
 TAMANHO_MAX_ERRO = 1000
+TAMANHO_MAX_DETALHE_CHECAGEM = 500
 
 
 def descrever_url(url: str) -> str:
@@ -102,6 +103,31 @@ def finalizar_execucao(conn: psycopg.Connection, execucao_id, status: str, erro:
         (status, erro, execucao_id),
     )
     log.info("Execução %s finalizada: %s", execucao_id, status)
+
+
+def registrar_checagens(conn: psycopg.Connection, execucao_id, camada: str, resultados) -> None:
+    """Grava em ``ops.checagem_qualidade`` as checagens devolvidas pelo runner (``ResultadoChecagem``).
+
+    Usado para a gold, fora da transação dela: o ROLLBACK não apaga o registro da falha (spec.md §11).
+    """
+    if not resultados:
+        return
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO ops.checagem_qualidade (execucao_id, camada, checagem, bloqueante, passou, detalhe)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            [
+                (
+                    execucao_id,
+                    camada,
+                    r.checagem,
+                    r.bloqueante,
+                    r.passou,
+                    None if r.detalhe is None else r.detalhe[:TAMANHO_MAX_DETALHE_CHECAGEM],
+                )
+                for r in resultados
+            ],
+        )
 
 
 def contar_checagens_bloqueantes_falhas(conn: psycopg.Connection, execucao_id, camada: str) -> int:

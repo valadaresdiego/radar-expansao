@@ -60,6 +60,16 @@ def ids_execucao(conn) -> set:
     return {linha[0] for linha in conn.execute("SELECT execucao_id FROM ops.execucao").fetchall()}
 
 
+def escrever_checagem_gold(pasta_sql, arquivo, checagem, *, bloqueante=True, passou=True, detalhe="teste"):
+    """``90_qualidade/<arquivo>`` no contrato da gold: um SELECT, sem gravar nada."""
+    (pasta_sql / "90_qualidade").mkdir(exist_ok=True)
+    (pasta_sql / "90_qualidade" / arquivo).write_text(
+        f"SELECT '{checagem}' AS checagem, {str(bloqueante).lower()} AS bloqueante,"
+        f" {str(passou).lower()} AS passou, '{detalhe}' AS detalhe;",
+        encoding="utf-8",
+    )
+
+
 @pytest.fixture
 def sem_pastas_sql(monkeypatch, tmp_path):
     """``sql/`` vazio: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
@@ -247,7 +257,6 @@ def test_pastas_sql_rodam_em_ordem_com_execucao_id(conn_teste, mock_http, pasta_
         ("10_silver", "01_x.sql", "silver"),
         ("90_qualidade", "silver_x.sql", "silver"),
         ("20_gold", "01_x.sql", "gold"),
-        ("90_qualidade", "gold_x.sql", "gold"),
     ]:
         (sem_pastas_sql / pasta).mkdir(exist_ok=True)
         (sem_pastas_sql / pasta / arquivo).write_text(
@@ -255,6 +264,8 @@ def test_pastas_sql_rodam_em_ordem_com_execucao_id(conn_teste, mock_http, pasta_
             f" VALUES (current_setting('radar.execucao_id')::uuid, '{camada}', '{pasta}/{arquivo}', false, true);",
             encoding="utf-8",
         )
+    # Checagem da gold: SELECT no contrato (spec.md §11); quem grava é o Python, depois do COMMIT.
+    escrever_checagem_gold(sem_pastas_sql, "gold_x.sql", "90_qualidade/gold_x.sql", bloqueante=False, passou=True)
     mockar_bcb(mock_http, pasta_fixtures)
 
     resultado = rodar(conn_teste, "bcb")
@@ -267,6 +278,82 @@ def test_pastas_sql_rodam_em_ordem_com_execucao_id(conn_teste, mock_http, pasta_
     assert [c[0] for c in ordem] == [
         "10_silver/01_x.sql", "90_qualidade/silver_x.sql", "20_gold/01_x.sql", "90_qualidade/gold_x.sql",
     ]
+
+
+def test_checagem_bloqueante_da_gold_faz_rollback_e_fica_parcial(
+    conn_teste, mock_http, pasta_fixtures, sem_pastas_sql
+):
+    (sem_pastas_sql / "20_gold").mkdir()
+    (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
+        "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+        " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gravado_pela_gold', 'sucesso');",
+        encoding="utf-8",
+    )
+    escrever_checagem_gold(sem_pastas_sql, "gold_1.sql", "passa", passou=True)
+    escrever_checagem_gold(sem_pastas_sql, "gold_2.sql", "reprova", passou=False, detalhe="motivo")
+    escrever_checagem_gold(sem_pastas_sql, "gold_3.sql", "alerta", bloqueante=False, passou=False)
+    mockar_bcb(mock_http, pasta_fixtures)
+
+    resultado = rodar(conn_teste, "bcb")
+
+    assert resultado.status == "parcial"
+    etapas = ler_etapas(conn_teste, resultado.execucao_id)
+    assert not [e for e in etapas if e[1] == "gravado_pela_gold"]  # o ROLLBACK desfez a gold
+    [transacao] = [e for e in etapas if e[1] == "transacao_gold"]
+    assert transacao[0] == "gold" and transacao[2] == "falha"
+    assert transacao[4] == "ROLLBACK: checagem bloqueante reprovada: reprova; a gold anterior foi mantida"
+    checagens = conn_teste.execute(
+        "SELECT checagem, camada, bloqueante, passou, detalhe FROM ops.checagem_qualidade"
+        " WHERE execucao_id = %s ORDER BY id",
+        (resultado.execucao_id,),
+    ).fetchall()
+    assert checagens == [  # gravadas fora da transação: sobrevivem ao ROLLBACK
+        ("passa", "gold", True, True, "teste"),
+        ("reprova", "gold", True, False, "motivo"),
+        ("alerta", "gold", False, False, "teste"),
+    ]
+
+
+def test_checagem_nao_bloqueante_da_gold_nao_desfaz(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):
+    (sem_pastas_sql / "20_gold").mkdir()
+    (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
+        "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+        " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gravado_pela_gold', 'sucesso');",
+        encoding="utf-8",
+    )
+    escrever_checagem_gold(sem_pastas_sql, "gold_1.sql", "alerta", bloqueante=False, passou=False)
+    mockar_bcb(mock_http, pasta_fixtures)
+
+    resultado = rodar(conn_teste, "bcb")
+
+    assert resultado.status == "sucesso"
+    tabelas = [e[1] for e in ler_etapas(conn_teste, resultado.execucao_id)]
+    assert "gravado_pela_gold" in tabelas and "transacao_gold" not in tabelas
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT 'x' AS checagem, true AS passou, true AS bloqueante, 'd' AS detalhe;",  # ordem errada
+        "SELECT 'x' AS checagem, true AS bloqueante, true AS passou;",  # falta detalhe
+        "SELECT 'x' AS checagem, true AS bloqueante, NULL::boolean AS passou, 'd' AS detalhe;",
+        "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+        " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'x', 'sucesso');",  # não é SELECT
+    ],
+)
+def test_checagem_gold_fora_do_contrato_vira_falha(
+    conn_teste, mock_http, pasta_fixtures, sem_pastas_sql, sql
+):
+    (sem_pastas_sql / "90_qualidade").mkdir()
+    (sem_pastas_sql / "90_qualidade" / "gold_x.sql").write_text(sql, encoding="utf-8")
+    mockar_bcb(mock_http, pasta_fixtures)
+    antes = ids_execucao(conn_teste)
+
+    with pytest.raises(runner.ErroExecucaoSql, match="gold_x.sql"):
+        rodar(conn_teste, "bcb")
+
+    [nova] = ids_execucao(conn_teste) - antes
+    assert ler_execucao(conn_teste, nova)[0] == "falha"
 
 
 def test_excecao_grava_falha_e_relanca(conn_teste, mock_http, pasta_fixtures, monkeypatch, sem_pastas_sql):

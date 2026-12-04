@@ -136,7 +136,8 @@ sequenceDiagram
     end
     P->>DB: executa sql/10_silver/*.sql (upsert)
     P->>DB: executa sql/90_qualidade/silver_*.sql
-    P->>DB: BEGIN · sql/20_gold/*.sql · checagens gold · COMMIT (ou ROLLBACK)
+    P->>DB: BEGIN · sql/20_gold/*.sql · checagens gold (SELECT) · COMMIT (ou ROLLBACK)
+    P->>DB: INSERT ops.checagem_qualidade (checagens da gold, fora da transação)
     P->>DB: UPDATE ops.execucao (status, fim, linhas)
 ```
 
@@ -879,7 +880,7 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | IPCA sem mês faltando desde 2020-01 até o último mês divulgado | silver | não |
 | Soma dos pesos por vertical = 1 | gold | sim |
 | Para cada linha do ranking, `abs(Σ contrib − score) ≤ 0,01` | gold | sim |
-| `ranking_expansao` tem 33 recortes e só municípios com `dados_suficientes` e dentro da faixa | gold | sim |
+| `ranking_expansao` confere os 33 recortes (linhas = elegíveis em cada um; recorte vazio passa) e só tem municípios com `dados_suficientes` e dentro da faixa | gold | sim |
 | Termômetro tem exatamente 3 sinais e 1 veredito | gold | sim |
 
 **Detalhes das checagens da silver** (`silver_01_bloqueantes.sql` e `silver_02_alertas.sql`, uma linha em `ops.checagem_qualidade` por checagem e execução; `detalhe` com os números ou códigos que falharam, até 500 caracteres):
@@ -901,6 +902,19 @@ Sem `radar.execucao_id` (ex.: `runner --pasta 90_qualidade` para depurar) os arq
 
 Checagem **bloqueante** que falha na gold → `ROLLBACK` da transação: o dashboard continua com a gold anterior e a execução fica `parcial`. Checagem não bloqueante só gera alerta na página de Status.
 
+**Transação da gold (`pipeline.reconstruir_gold`).** `BEGIN` → `20_gold/*.sql` → `90_qualidade/gold_*.sql` → `COMMIT`, ou `ROLLBACK` se alguma checagem bloqueante reprovar. Uma checagem gravada em `ops` dentro dessa transação seria apagada pelo próprio `ROLLBACK`. Por isso as checagens da gold seguem outro contrato que as da silver: cada `gold_*.sql` é **um único `SELECT`** com as colunas `checagem, bloqueante, passou, detalhe`, sem gravar nada. O runner (`coletar_checagens`) devolve as linhas, e o Python decide entre `COMMIT` e `ROLLBACK` (`psycopg.Rollback`). Só depois, já fora da transação e em `autocommit`, grava em `ops.checagem_qualidade`. Coluna fora do contrato ou `passou`/`bloqueante` NULL é erro: a execução vira `falha`.
+
+O `ROLLBACK` também desfaz as etapas `gold / <tabela>` que os `.sql` gravaram em `ops.execucao_etapa`. Por isso uma falha grava a etapa `gold / transacao_gold` com status `falha` e `detalhe` = `ROLLBACK: checagem bloqueante reprovada: <nomes>; a gold anterior foi mantida`.
+
+**Detalhes das checagens da gold** (`gold_01_bloqueantes.sql`, todas bloqueantes; `detalhe` até 500 caracteres):
+
+| Nome (`checagem`) | Regra |
+|---|---|
+| `pesos_soma_1` | toda vertical de `gold.pesos_ranking` tem os 4 critérios e `sum(peso) = 1`; tabela vazia reprova |
+| `ranking_contrib_igual_score` | nenhuma linha de `ranking_expansao` com `abs(Σ contrib − score) > 0,01` ou score/contribuição NULL |
+| `ranking_recortes_elegiveis` | Recortes esperados: Brasil, `silver.dim_regiao` e `silver.dim_uf` (33). Em cada recorte, o nº de linhas tem de ser igual ao nº de municípios de `gold.indicadores_municipio` no recorte, na faixa e com `dados_suficientes`. Nenhum recorte fora dos esperados e nenhuma linha de município fora do recorte, da faixa ou sem dados. Um recorte sem elegíveis passa (DF: Brasília, único município, está acima da faixa). A faixa vem dos `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`), sem repetir os números. Dimensões vazias reprovam |
+| `termometro_completo` | `termometro_sinal` com exatamente 3 linhas e `termometro_veredito` com exatamente 1 |
+
 Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias.
 
 ---
@@ -915,6 +929,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG (853 municípios) com 22 e 23 períodos cabe em 1 grupo (19.619 ≤ 20.000) e com 24 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
+| Integração — transação da gold | Caminho feliz: `COMMIT` e as 4 checagens com `passou = true`. Pesos com soma ≠ 1: `ROLLBACK`, gold anterior intacta, `passou = false` persistida em `ops.checagem_qualidade`, etapa `transacao_gold` e execução `parcial`. Cada checagem reprova o que deve. Arquivo fora do contrato → `falha` | pytest contra `TEST_DB_URL` (`tests/test_gold_transacao.py`, `tests/test_pipeline.py`) |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
 | Conferência manual (PRD §12) | Top 10 mais populosos de MG e Selic atual iguais aos sites do IBGE e do BCB | checklist na entrega |
 
