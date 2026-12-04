@@ -768,6 +768,8 @@ Comportamentos:
 - "Como o ranking é calculado": os 5 itens acima, com a faixa de população do filtro e os pesos lidos de `gold.pesos_ranking` (formatados por `formatar_peso`); sem pesos no banco, aviso em vez de texto. Limitações: sem concorrência, PIB com ~2 anos de atraso, PIB per capita ≠ renda.
 - Cada bloco é uma função `renderizar_*` chamada no fim do arquivo, para as issues #36 (pesos ajustáveis), #37 (CSV) e #38 (mapa) acrescentarem blocos.
 
+**Página Municípios (issue #28).** Lê `ler_indicadores(uf, regiao)` (sem faixa no SQL) e aplica a faixa de população em pandas: município **sem população** continua na tabela, com `—` e `motivo_exclusao`, porque esconder quem não tem dado esconderia justamente o caso que a página precisa explicar. A busca por nome ignora acento e caixa (`unicodedata`). A tabela mostra população, PIB, PIB per capita, crescimento e dinamismo com o ano de cada um; o cartão do município escolhido mostra os mesmos valores com fonte e ano (R7) e a posição na UF, na região e no Brasil (`ler_posicoes_municipio`, ranking da faixa padrão). Sem posição: "Fora do ranking" com o `motivo_exclusao`, ou, se os dados estão completos, a explicação de que a população está fora da faixa padrão. As séries históricas da ficha ficam para a issue #39.
+
 ---
 
 ## 9. Stack, estrutura e como rodar
