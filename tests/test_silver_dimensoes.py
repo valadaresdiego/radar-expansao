@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from src.ingestao import ibge
 from src.ingestao.http import calcular_hash
 from src.transformacao import runner
+from tests.apoio import DATA_REFERENCIA
 
 pytestmark = pytest.mark.integracao
 
@@ -178,9 +179,8 @@ def test_calendario_cobre_2001_ate_fim_do_ano_seguinte(conn_teste, carregado):
     inicio, fim, dias = conn_teste.execute(
         "SELECT min(data), max(data), count(*) FROM silver.dim_calendario"
     ).fetchone()
-    hoje = conn_teste.execute("SELECT current_date").fetchone()[0]
     assert inicio == dt.date(2001, 1, 1)
-    assert fim == dt.date(hoje.year + 1, 12, 31)
+    assert fim == dt.date(DATA_REFERENCIA.year + 1, 12, 31)
     assert dias == (fim - inicio).days + 1  # sem buracos
 
 

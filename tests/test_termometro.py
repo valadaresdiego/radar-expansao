@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
+from tests.apoio import DATA_REFERENCIA
 
 pytestmark = pytest.mark.integracao
 
@@ -245,12 +246,15 @@ def test_indicador_sem_base_vira_sinal_nulo(conn_teste):
 
 def test_silver_vazia_gera_3_sinais_nulos_e_veredito_cautela(conn_teste):
     montar(conn_teste)
-    rodar(conn_teste)
+    rodar(conn_teste, {"data_referencia": DATA_REFERENCIA})
     assert contar(conn_teste) == (3, 1)
     assert all(s[0] is None for s in sinais(conn_teste).values())
     (v, fav, desf, data), = veredito(conn_teste)
     assert (v, fav, desf) == ("Expandir com cautela", 0, 0)
-    assert data == conn_teste.execute("SELECT current_date").fetchone()[0]
+    assert data == DATA_REFERENCIA
+
+    rodar(conn_teste, {"data_referencia": ""})  # parâmetro vazio: o fallback é o relógio do banco
+    assert veredito(conn_teste)[0][3] == conn_teste.execute("SELECT current_date").fetchone()[0]
 
 
 def test_rodar_de_novo_substitui_resultado_anterior(conn_teste):

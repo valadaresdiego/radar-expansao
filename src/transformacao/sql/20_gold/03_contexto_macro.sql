@@ -5,12 +5,14 @@
 -- selic_meta = último valor não nulo do mês; dolar_fim_mes = valor do último dia útil com cotação
 -- não nula; dolar_media = média das cotações não nulas; IPCA = valor do mês (data = dia 1).
 -- Mês sem valor vira NULL, nunca zero. Indicadores pelo nome (chaves de dim_indicador).
+-- "Mês corrente" = mês de radar.data_referencia (spec.md §4); sem o parâmetro, current_date.
 -- Com radar.execucao_id definido, grava a etapa em ops.execucao_etapa (spec.md §11).
 
 TRUNCATE gold.contexto_macro;
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
+    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
+           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 fatos AS (
     SELECT c.inicio_mes, c.dia_util, f.indicador, f.data, f.valor
@@ -21,7 +23,7 @@ meses AS (
     SELECT DISTINCT c.inicio_mes AS mes
     FROM silver.dim_calendario AS c
     WHERE c.inicio_mes BETWEEN (SELECT min(inicio_mes) FROM fatos)
-                           AND date_trunc('month', current_date)::date
+                           AND date_trunc('month', (SELECT data_referencia FROM parametros))::date
 ),
 selic AS (
     SELECT DISTINCT ON (inicio_mes) inicio_mes, valor
