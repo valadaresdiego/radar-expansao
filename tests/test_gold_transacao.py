@@ -107,7 +107,7 @@ def test_execucao_completa_fica_parcial(gold_montada, monkeypatch):
     # A silver sintética não passa nas checagens da silver (27 UFs etc.): só a gold roda aqui.
     monkeypatch.setattr(pipeline, "executar_se_existir", _so_gold(pipeline.executar_se_existir))
     monkeypatch.setattr(pipeline.db, "contar_checagens_bloqueantes_falhas", lambda *a: 0)
-    monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a: 0)
+    monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
 
     resultado = pipeline.executar(conn, "bcb", gatilho="manual")
 

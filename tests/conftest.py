@@ -155,3 +155,10 @@ def silver_sintetica(conn_teste):
     gravar_fatos(conn_teste, FATOS)
     gravar_ipca_silver(conn_teste, IPCA)
     return conn_teste
+
+
+@pytest.fixture
+def sem_pastas_sql(monkeypatch, tmp_path):
+    """``sql/`` vazio: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
+    monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
+    return tmp_path

@@ -22,6 +22,9 @@ URL_BASE = "https://api.bcb.gov.br"
 FORMATO_DATA = "%d/%m/%Y"
 ANOS_JANELA = 5
 FONTE = "BCB"
+DIAS_SOBREPOSICAO = 10  # folga sobre o watermark: cobre feriados e correções da fonte (spec.md §7)
+
+SQL_WATERMARK = "SELECT max(data) FROM silver.fato_indicador_macro WHERE indicador = %s"
 
 
 def _somar_anos(dia: date, anos: int) -> date:
@@ -65,6 +68,11 @@ def _ler_indicador(conn: psycopg.Connection, indicador: str) -> tuple[int, date]
     if fonte != FONTE or serie_sgs is None:
         raise ValueError(f"Indicador {indicador!r} não é do BCB (fonte={fonte!r})")
     return serie_sgs, data_inicio_carga
+
+
+def ler_watermark(conn: psycopg.Connection, indicador: str) -> date | None:
+    """Última data do indicador em ``silver.fato_indicador_macro``; ``None`` se a silver não tem nada."""
+    return conn.execute(SQL_WATERMARK, (indicador,)).fetchone()[0]
 
 
 def _inserir(
@@ -112,11 +120,14 @@ def coletar_serie(
     data_final: date | None = None,
     *,
     sessao: requests.Session | None = None,
+    incremental: bool = False,
 ) -> int:
     """Coleta um indicador do BCB (ex.: ``selic_meta``, ``dolar``) e grava na bronze.
 
     ``data_inicial`` padrão = ``data_inicio_carga`` do indicador; ``data_final`` padrão =
-    hoje (avaliado na chamada). O intervalo vira janelas de até 5 anos, uma chamada cada.
+    hoje (avaliado na chamada). Com ``incremental=True`` e sem ``data_inicial`` explícita, o
+    início é ``max(data)`` da silver menos 10 dias (``DIAS_SOBREPOSICAO``); sem watermark, volta
+    ao ``data_inicio_carga``. O intervalo vira janelas de até 5 anos, uma chamada cada.
     Devolve quantas linhas novas entraram (0 se todas as respostas já existiam).
 
     Erros: ``ValueError`` para indicador inexistente ou que não é do BCB; ``ErroColeta``
@@ -124,6 +135,10 @@ def coletar_serie(
     1ª já inserida continua na transação do chamador, que decide commitar ou desfazer.
     """
     serie_codigo, data_inicio_carga = _ler_indicador(conn, indicador)
+    if data_inicial is None and incremental:
+        marca = ler_watermark(conn, indicador)
+        if marca is not None:
+            data_inicial = max(marca - timedelta(days=DIAS_SOBREPOSICAO), data_inicio_carga)
     data_inicial = data_inicial or data_inicio_carga
     data_final = data_final or date.today()
     endpoint = f"/dados/serie/bcdata.sgs.{serie_codigo}/dados"

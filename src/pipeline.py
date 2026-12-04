@@ -21,8 +21,11 @@ coleta de um indicador quebra, só ele é desfeito. A gold e as checagens dela r
 transação só (``reconstruir_gold``). Se quem chama já abriu uma transação (os testes), os
 blocos viram savepoints.
 
-Carga incremental (watermark) ainda não existe (issue #33): sem ``--full`` o pipeline
-também faz a carga completa; ``modo`` fica registrado como ``incremental``.
+Carga incremental (spec.md §7): sem ``--full`` cada coletor parte do watermark da silver (BCB:
+``max(data)`` menos 10 dias; IBGE: períodos novos mais o último já carregado, via ``/periodos``).
+Sem dado novo nenhuma chamada de dados é feita, mas silver, qualidade e gold rodam do mesmo
+jeito e a execução fica registrada com 0 linhas novas. ``--full`` ignora os watermarks.
+``ops.execucao.modo`` guarda ``incremental`` ou ``full``.
 """
 
 import argparse
@@ -114,8 +117,11 @@ def coletar_ibge(
     execucao_id,
     sessao: requests.Session,
     pausa: float,
+    incremental: bool = False,
 ) -> int:
     """Localidades + agregados do IBGE → bronze. Devolve quantas falhas foram registradas.
+
+    ``incremental``: agregados buscam só períodos novos + o último carregado (spec.md §7).
 
     Localidades vem primeiro: os agregados municipais usam a resposta mais recente dela na
     bronze. Se ela falhar, a coleta segue com a Localidades anterior.
@@ -152,7 +158,9 @@ def coletar_ibge(
             time.sleep(pausa)
         try:
             with conn.transaction():
-                resultado = ibge.coletar_agregado(conn, execucao_id, indicador, sessao=sessao, pausa=pausa)
+                resultado = ibge.coletar_agregado(
+                    conn, execucao_id, indicador, sessao=sessao, pausa=pausa, incremental=incremental
+                )
         except ErroColeta as erro:  # /periodos falhou: nada do indicador foi gravado
             registrar_falha_coleta(
                 conn, execucao_id, "ibge_agregados", indicador, erro.url, erro.status, erro.mensagem
@@ -185,8 +193,12 @@ def coletar_ibge(
     return falhas + falhas_agregados
 
 
-def coletar_bcb(conn: psycopg.Connection, execucao_id, sessao: requests.Session) -> int:
+def coletar_bcb(
+    conn: psycopg.Connection, execucao_id, sessao: requests.Session, incremental: bool = False
+) -> int:
     """Séries do BCB SGS → bronze. Devolve quantas séries falharam.
+
+    ``incremental``: cada série parte de ``max(data)`` da silver menos 10 dias (spec.md §7).
 
     Série que falha (``ErroColeta`` em qualquer janela) é desfeita inteira e registrada
     com a URL; as demais seguem.
@@ -197,7 +209,9 @@ def coletar_bcb(conn: psycopg.Connection, execucao_id, sessao: requests.Session)
     for indicador in indicadores:
         try:
             with conn.transaction():
-                inseridas += bcb.coletar_serie(conn, execucao_id, indicador, sessao=sessao)
+                inseridas += bcb.coletar_serie(
+                    conn, execucao_id, indicador, sessao=sessao, incremental=incremental
+                )
         except ErroColeta as erro:
             registrar_falha_coleta(conn, execucao_id, "bcb_sgs", indicador, erro.url, erro.status, erro.mensagem)
             falhas += 1
@@ -323,17 +337,15 @@ def executar(
     if fonte not in FONTES:
         raise ValueError(f"Fonte inválida: {fonte!r} (use {', '.join(FONTES)})")
     modo = "full" if full else "incremental"
-    if not full:
-        log.info("Carga incremental ainda não implementada (issue #33): fazendo a carga completa")
     execucao_id = db.iniciar_execucao(conn, gatilho or determinar_gatilho(), fonte, modo)
     try:
         sessao = sessao or criar_sessao()
         pausa = config.IBGE_PAUSA_SEGUNDOS if pausa is None else pausa
         falhas = 0
         if fonte in ("ibge", "todas"):
-            falhas += coletar_ibge(conn, execucao_id, sessao, pausa)
+            falhas += coletar_ibge(conn, execucao_id, sessao, pausa, incremental=not full)
         if fonte in ("bcb", "todas"):
-            falhas += coletar_bcb(conn, execucao_id, sessao)
+            falhas += coletar_bcb(conn, execucao_id, sessao, incremental=not full)
         checagem_falhou = executar_transformacao(conn, execucao_id)
         status = "parcial" if falhas or checagem_falhou else "sucesso"
         db.finalizar_execucao(conn, execucao_id, status)
@@ -353,7 +365,7 @@ def montar_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--full",
         action="store_true",
-        help="carga completa, ignorando watermarks (até a issue #33 toda carga é completa)",
+        help="carga completa: ignora os watermarks e busca todo o histórico (padrão: só o período novo)",
     )
     return parser
 

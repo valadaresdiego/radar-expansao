@@ -702,7 +702,7 @@ O desafio pede um workflow agendado que compare com o último período salvo, bu
 | Fonte | Agenda (UTC) | O que busca |
 |---|---|---|
 | **BCB** | `0 12 * * 1-5` (dias úteis, 09:00 de Brasília) | Para cada série: de `max(data)` em `silver.fato_indicador_macro` **menos 10 dias** até hoje. A sobreposição cobre feriados e eventuais correções. Sem watermark, busca desde `data_inicio_carga` de `dim_indicador`, em janelas de 5 anos. |
-| **IBGE** | `0 13 * * 1` (toda segunda, 10:00 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita. |
+| **IBGE** | `0 13 * * 1` (toda segunda, 10:00 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita (nem `/metadados`). Sem watermark na silver, o indicador cai na carga completa. |
 | **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). |
 
 Em qualquer execução com dado novo, o pipeline segue bronze → silver → gold (§1.2). Sem dado novo, a gold é reconstruída do mesmo jeito (é barata) e a execução fica registrada em `ops.execucao` com 0 linhas novas, o que serve de prova de que o agendamento está vivo.
@@ -712,7 +712,7 @@ Garantias:
 - **Silver:** upsert com `IS DISTINCT FROM`. Valor igual não é reescrito.
 - **Gold:** sempre reconstruída inteira após qualquer carga (são ~5,6 mil municípios e algumas centenas de meses, leva segundos), dentro de uma transação.
 - **`--full`:** ignora watermarks e busca tudo de novo. Útil depois de mudar regra de limpeza.
-- **Até a issue #33:** sem `--full` o pipeline também faz a carga completa; o `modo` fica registrado como `incremental`.
+- **`modo`:** `ops.execucao.modo` guarda `incremental` (padrão) ou `full`. Série ou agregado sem watermark (silver vazia) cai na carga completa daquele indicador.
 - **Concorrência:** os dois workflows usam o mesmo `concurrency: group: pipeline` do GitHub Actions, então nunca rodam ao mesmo tempo.
 
 ---
