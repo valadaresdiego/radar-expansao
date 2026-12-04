@@ -96,11 +96,12 @@ def test_selic_limites(conn_teste, base, atual, esperado):
 @pytest.mark.parametrize(
     ("base", "atual", "esperado"),
     [
-        (D("4.50"), D("4.40"), "favoravel"),
+        (D("4.50"), D("4.25"), "favoravel"),       # -0,25 exato
         (D("4.50"), D("4.50"), "neutro"),
-        (D("4.50"), D("4.60"), "desfavoravel"),
-        (D("4.50"), D("4.41"), "neutro"),
-        (D("4.50"), D("4.59"), "neutro"),
+        (D("4.50"), D("4.75"), "desfavoravel"),    # +0,25 exato
+        (D("4.50"), D("4.26"), "neutro"),          # -0,24
+        (D("4.50"), D("4.74"), "neutro"),          # +0,24
+        (D("4.50"), D("4.60"), "neutro"),          # +0,10: era o limite antes da calibração (#23)
         (D("4.50"), D("3.00"), "favoravel"),
     ],
 )
@@ -139,12 +140,12 @@ def test_dolar_proximo_do_limite_nao_arredonda_para_favoravel(conn_teste):
 
 
 def test_variacao_unidade_e_valores(conn_teste):
-    montar(conn_teste, selic=(D("10.50"), D("9.75")), ipca=(D("4.50"), D("4.60")),
+    montar(conn_teste, selic=(D("10.50"), D("9.75")), ipca=(D("4.50"), D("4.75")),
            dolar=(D("5.0000"), D("5.5000")))
     rodar(conn_teste)
     s = sinais(conn_teste)
     assert s["selic"][1:3] == (D("-0.75"), "p.p.")
-    assert s["ipca_12m"][1:3] == (D("0.10"), "p.p.")
+    assert s["ipca_12m"][1:3] == (D("0.25"), "p.p.")
     assert s["dolar"][1:3] == (D("10"), "%")
     assert s["selic"][4] == D("9.75")
     assert s["selic"][5:7] == (SELIC_BASE, D("10.50"))
@@ -178,9 +179,9 @@ def test_valor_nulo_mais_recente_e_ignorado(conn_teste):
 
 
 # --- vereditos ---------------------------------------------------------------------------------
-FAV = {"selic": (D("10.50"), D("10.00")), "ipca": (D("4.50"), D("4.40")), "dolar": (D("5"), D("4.75"))}
+FAV = {"selic": (D("10.50"), D("10.00")), "ipca": (D("4.50"), D("4.25")), "dolar": (D("5"), D("4.75"))}
 NEU = {"selic": (D("10.50"), D("10.50")), "ipca": (D("4.50"), D("4.50")), "dolar": (D("5"), D("5"))}
-DES = {"selic": (D("10.50"), D("11.00")), "ipca": (D("4.50"), D("4.60")), "dolar": (D("5"), D("5.5"))}
+DES = {"selic": (D("10.50"), D("11.00")), "ipca": (D("4.50"), D("4.75")), "dolar": (D("5"), D("5.5"))}
 
 
 @pytest.mark.parametrize(
@@ -264,7 +265,7 @@ def test_rodar_de_novo_substitui_resultado_anterior(conn_teste):
 # --- texto da regra ----------------------------------------------------------------------------
 
 def test_regra_com_virgula_decimal(conn_teste):
-    montar(conn_teste, selic=(D("10.50"), D("9.75")), ipca=(D("4.50"), D("4.60")),
+    montar(conn_teste, selic=(D("10.50"), D("9.75")), ipca=(D("4.50"), D("4.75")),
            dolar=(D("5.0000"), D("5.5000")))
     rodar(conn_teste)
     s = sinais(conn_teste)
@@ -272,7 +273,7 @@ def test_regra_com_virgula_decimal(conn_teste):
         "Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)"
     )
     assert s["ipca_12m"][3] == (
-        "Subiu 0,10 p.p. em 3 meses (favorável se cair ≥ 0,1 p.p.; desfavorável se subir ≥ 0,1 p.p.)"
+        "Subiu 0,25 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p.; desfavorável se subir ≥ 0,25 p.p.)"
     )
     assert s["dolar"][3] == (
         "Subiu 10,00% em 12 meses (favorável se cair ≥ 5%; desfavorável se subir ≥ 10%)"
