@@ -663,7 +663,9 @@ O particionador não guarda códigos do IBGE: quem chama (o coletor) lê agregad
 - A URL dos agregados é montada à mão para manter os colchetes literais, como no §2.2. O `requests` só codifica o `|` do caminho como `%7C`, o que a API aceita. A URL gravada em `url` é a que foi de fato enviada.
 
 ### 6.4 Validação por partição
-Para cada (agregado municipal, UF), o número de municípios retornados deve ser igual ao de `silver.dim_municipio` naquela UF, com tolerância documentada para municípios que não existiam no período (hoje só 5101837 em 4709 e 5938). Diferença fora disso gera uma checagem não bloqueante em `ops.checagem_qualidade`.
+Checagem `particao_municipios_completos` (`silver_02_alertas.sql`, camada `bronze`, não bloqueante). Para cada (agregado municipal, UF), os municípios retornados nas respostas mais recentes da bronze (a mesma regra do §4 item 1, união de todas as partições do agregado; a UF vem dos 2 primeiros dígitos do código) devem ser exatamente os de `silver.dim_municipio` naquela UF. Divergência (município faltando ou sobrando) reprova a checagem; o `detalhe` lista até 5 códigos por (agregado, UF).
+
+**Tolerância, derivada dos dados (sem código de município no SQL).** Um município ausente do agregado A é aceito quando não tem nenhuma linha em `silver.fato_indicador_municipal` com `ano` até o último ano de A, ou seja, ainda não existia no período que A cobre. Hoje isso vale só para 5101837 (Boa Esperança do Norte, MT), que começa em 2024 na 6579 e falta na 4709 (Censo 2022) e na 5938 (PIB até 2023). Município que já tinha dado até aquele ano e não veio, ou UF inteira sem partição, é divergência. Agregado sem nenhum fato na silver não tolera nada. O `detalhe` informa quantas ausências foram toleradas. Sem agregado municipal em `dim_indicador` ou sem município em `dim_municipio`, a checagem falha (nada a validar não é prova de integridade).
 
 ---
 
@@ -842,7 +844,7 @@ Cada execução cria um registro em `ops.execucao` e um por tabela em `ops.execu
 | `parcial` | alguma partição ou série falhou na coleta, ou alguma checagem bloqueante falhou | 0 (aviso no log) |
 | `falha` | exceção não tratada: grava `erro` (`<Tipo>: <mensagem>`, até 1.000 caracteres) e relança. Se a conexão caiu, tenta gravar numa conexão nova | 1 (o Actions fica vermelho) |
 
-Checagem bloqueante da **silver** que falha → a gold **não** é reconstruída (não se monta a gold sobre uma silver ruim) e a execução fica `parcial`. Banco fora do ar antes de abrir o registro → código 1, sem linha em `ops` (não há onde gravar).
+Checagem bloqueante da **silver** que falha → a gold **não** é reconstruída (não se monta a gold sobre uma silver ruim) e a execução fica `parcial`. O pipeline roda `90_qualidade/silver_*` logo depois da silver e consulta `ops.checagem_qualidade` (`bloqueante AND NOT passou`, camada `silver`) antes de abrir a transação da gold; a gold anterior segue no ar e a página Status mostra a checagem que reprovou. Banco fora do ar antes de abrir o registro → código 1, sem linha em `ops` (não há onde gravar).
 
 Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem_qualidade`:
 
@@ -860,6 +862,23 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | Para cada linha do ranking, `abs(Σ contrib − score) ≤ 0,01` | gold | sim |
 | `ranking_expansao` tem 33 recortes e só municípios com `dados_suficientes` e dentro da faixa | gold | sim |
 | Termômetro tem exatamente 3 sinais e 1 veredito | gold | sim |
+
+**Detalhes das checagens da silver** (`silver_01_bloqueantes.sql` e `silver_02_alertas.sql`, uma linha em `ops.checagem_qualidade` por checagem e execução; `detalhe` com os números ou códigos que falharam, até 500 caracteres):
+
+| Nome (`checagem`) | Bloqueante | Regra |
+|---|---|---|
+| `municipios_igual_api` | sim | `count(dim_municipio)` = municípios distintos da resposta mais recente de `bronze.ibge_localidades` (`ORDER BY coletado_em DESC, id DESC LIMIT 1`); sem número fixo |
+| `ufs_27`, `regioes_5` | sim | `count(dim_uf) = 27`, `count(dim_regiao) = 5` |
+| `codigos_coerentes` | sim | os dois `left(...)` do quadro acima |
+| `pk_sem_duplicata` | sim | `count(*) = count(DISTINCT chave)` nas 5 dimensões e nos 2 fatos |
+| `valor_positivo` | sim | nenhum `valor <= 0` em `populacao_*` e `pib` (NULL é ignorado) |
+| `calendario_cobre_fatos` | sim | `min(dim_calendario.data) <= 2001-01-01` e `max(data)` ≥ maior data dos fatos (`data_referencia` e `data`) |
+| `cobertura_populacao` | não | municípios com `populacao_estimada` não nula no último ano ≥ 99,9% de `dim_municipio` |
+| `serie_bcb_sem_lacuna` | não | para cada indicador diário com `serie_sgs` em `dim_indicador`: entre observações consecutivas (e entre a última e hoje) nunca mais de 5 dias úteis de `dim_calendario.dia_util` sem dado, nos últimos 12 meses até `current_date` |
+| `ipca_sem_mes_faltando` | não | para cada indicador macro mensal de `dim_indicador`: todos os meses de `data_inicio_carga` até o último mês com linha (linha com valor NULL conta como presente) |
+| `particao_municipios_completos` | não | §6.4; camada `bronze` |
+
+Sem `radar.execucao_id` (ex.: `runner --pasta 90_qualidade` para depurar) os arquivos rodam e não gravam nada, porque a FK exige a execução. Dado ausente reprova a checagem que o inspeciona (sem resposta de Localidades, sem UFs, calendário vazio, série sem observação, bronze sem partições), enquanto as checagens de "nada ruim presente" (`codigos_coerentes`, `pk_sem_duplicata`, `valor_positivo`) passam numa tabela vazia. Assim, numa silver vazia nenhum SQL quebra, as bloqueantes de contagem reprovam e a gold não é montada.
 
 Checagem **bloqueante** que falha na gold → `ROLLBACK` da transação: o dashboard continua com a gold anterior e a execução fica `parcial`. Checagem não bloqueante só gera alerta na página de Status.
 
