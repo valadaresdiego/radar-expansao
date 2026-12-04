@@ -5,14 +5,13 @@ série sintética gravada direto na silver (regras do mês) e fixtures reais do 
 passando por bronze -> ``10_silver`` -> ``20_gold``.
 """
 
-import json
 from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
 from src.transformacao import runner
-from tests.test_silver_fatos import gravar_bcb, gravar_ipca, nova_execucao
+from tests.apoio import gravar_bcb, gravar_ipca, nova_execucao
 
 pytestmark = pytest.mark.integracao
 

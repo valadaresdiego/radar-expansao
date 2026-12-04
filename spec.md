@@ -783,7 +783,9 @@ radar-expansao/
 │       └── pages/              # 1_Ranking … 6_Status (§8)
 ├── tests/
 │   ├── fixtures/               # respostas reais das APIs (JSON)
-│   └── test_*.py
+│   ├── apoio.py                # helpers compartilhados (gravar bronze/silver, dados sintéticos)
+│   ├── conftest.py             # fixtures: banco, conn_teste, cenários de silver
+│   └── test_*.py               # nenhum importa de outro test_*.py
 ├── prompts/                    # (P1) resumo por IA
 ├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
 ├── pytest.ini                  # pythonpath = . e testpaths = tests
@@ -921,7 +923,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 
 ## 12. Testes
 
-**Infraestrutura (`tests/conftest.py`).** A sessão aplica `00_ddl/` em `TEST_DB_URL`; cada teste de integração (marcador `integracao`) recebe `conn_teste`, numa transação desfeita no fim (nada de `DROP`/`TRUNCATE`). `TEST_DB_URL` vazia ou banco fora do ar viram `skip` com motivo; `TEST_DB_URL` com o mesmo host, porta e banco de `SUPABASE_DB_URL` aborta a sessão. `mock_http` (`responses`) bloqueia qualquer requisição sem mock com `ConnectionError`; `carregar_fixture(nome)` lê `tests/fixtures/<nome>.json`.
+**Infraestrutura (`tests/conftest.py`).** A sessão aplica `00_ddl/` em `TEST_DB_URL`; cada teste de integração (marcador `integracao`) recebe `conn_teste`, numa transação desfeita no fim (nada de `DROP`/`TRUNCATE`). `TEST_DB_URL` vazia ou banco fora do ar viram `skip` com motivo; `TEST_DB_URL` com o mesmo host, porta e banco de `SUPABASE_DB_URL` aborta a sessão. Helpers de gravação (bronze, silver sintética, `nova_execucao`) ficam em `tests/apoio.py` e os cenários prontos (`carregado`, `macro`, `silver_sintetica`) em `tests/conftest.py`; um `test_*.py` nunca importa de outro. Para não recarregar a silver a cada teste, um módulo pode montar o cenário uma vez numa fixture `scope="module"` e isolar cada teste com um savepoint (`conn.transaction(force_rollback=True)`), como `tests/test_qualidade.py`. `mock_http` (`responses`) bloqueia qualquer requisição sem mock com `ConnectionError`; `carregar_fixture(nome)` lê `tests/fixtures/<nome>.json`.
 
 | Tipo | O que cobre | Como |
 |---|---|---|

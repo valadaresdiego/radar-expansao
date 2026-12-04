@@ -12,8 +12,7 @@ import pytest
 
 from src import pipeline
 from src.transformacao import runner
-from tests.test_gold_indicadores import A, gravar_fatos, silver_sintetica  # noqa: F401 (fixture)
-from tests.test_silver_fatos import nova_execucao
+from tests.apoio import A, gravar_fatos, nova_execucao
 
 pytestmark = pytest.mark.integracao
 
@@ -54,7 +53,7 @@ def rodar_checagens(conn) -> dict:
 
 
 @pytest.fixture
-def gold_montada(silver_sintetica):  # noqa: F811
+def gold_montada(silver_sintetica):
     execucao_id = nova_execucao(silver_sintetica)
     assert pipeline.reconstruir_gold(silver_sintetica, execucao_id) is False
     return silver_sintetica, execucao_id

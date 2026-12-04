@@ -8,108 +8,28 @@ a Localidades é montada a partir dos municípios das próprias fixtures (a fixt
 """
 
 import copy
-import json
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from psycopg.types.json import Jsonb
 
-from src.ingestao import ibge, particionador
-from src.ingestao.http import calcular_hash
-from src.ingestao.particionador import Particao
+from src.ingestao import particionador
 from src.transformacao import runner
+from tests.apoio import (
+    ABADIA,
+    BOA_ESPERANCA,
+    gravar_agregado,
+    gravar_bcb,
+    gravar_localidades_de,
+    nova_execucao,
+    series,
+)
 
 pytestmark = pytest.mark.integracao
 
 PASTA = "10_silver"
 TABELA = "fato_indicador_municipal"
 TABELA_MACRO = "fato_indicador_macro"
-BOA_ESPERANCA = "5101837"
-ABADIA = "3100104"  # Abadia dos Dourados - MG, primeiro município das fixtures de MG
-# uf_id -> (sigla, nome, regiao_id, regiao_sigla, regiao_nome)
-UFS = {
-    31: ("MG", "Minas Gerais", 3, "SE", "Sudeste"),
-    51: ("MT", "Mato Grosso", 5, "CO", "Centro-Oeste"),
-}
-
-
-def nova_execucao(conn):
-    return conn.execute(
-        "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('manual', 'ibge', 'full')"
-        " RETURNING execucao_id"
-    ).fetchone()[0]
-
-
-def series(payload) -> list[dict]:
-    return [s for v in payload for r in v["resultados"] for s in r["series"]]
-
-
-def gravar_localidades_de(conn, *payloads, excluir=()) -> None:
-    """Grava na bronze uma resposta ``view=nivelado`` com os municípios das ``series`` dos payloads."""
-    municipios = {}
-    for payload in payloads:
-        for s in series(payload):
-            municipio_id = s["localidade"]["id"]
-            if municipio_id in excluir:
-                continue
-            uf_id = int(municipio_id[:2])
-            sigla, nome_uf, regiao_id, regiao_sigla, regiao_nome = UFS[uf_id]
-            municipios[municipio_id] = {
-                "municipio-id": int(municipio_id),
-                "municipio-nome": s["localidade"]["nome"],
-                "mesorregiao-id": None,
-                "UF-id": uf_id,
-                "UF-sigla": sigla,
-                "UF-nome": nome_uf,
-                "regiao-id": regiao_id,
-                "regiao-sigla": regiao_sigla,
-                "regiao-nome": regiao_nome,
-            }
-    payload = list(municipios.values())
-    conn.execute(
-        ibge.SQL_INSERIR_LOCALIDADES,
-        (
-            nova_execucao(conn),
-            ibge.ENDPOINT_LOCALIDADES,
-            Jsonb(ibge.PARAMETROS_LOCALIDADES),
-            ibge.IBGE_URL_BASE + ibge.ENDPOINT_LOCALIDADES + "?view=nivelado",
-            200,
-            Jsonb(payload),
-            calcular_hash(json.dumps(payload, ensure_ascii=False).encode()),
-        ),
-    )
-
-
-def gravar_agregado(conn, payload, agregado, variavel, uf_id=None, periodos=None, localidades=None):
-    """Grava ``payload`` na bronze como a resposta de uma partição, como o coletor grava.
-
-    Sem ``periodos``, usa os períodos do payload; sem ``localidades``, a UF (``N6[N3[uf]]``).
-    """
-    if periodos is None:
-        periodos = "|".join(sorted({p for s in series(payload) for p in s["serie"]}))
-    if localidades is None:
-        localidades = particionador.localidades_uf(uf_id)
-    particao = Particao(agregado, variavel, localidades, uf_id, periodos)
-    endpoint, parametros, url = ibge.montar_url(particao)
-    conn.execute(
-        ibge.SQL_INSERIR_AGREGADO,
-        (
-            nova_execucao(conn),
-            endpoint,
-            Jsonb(parametros),
-            url,
-            200,
-            Jsonb(payload),
-            calcular_hash(json.dumps(payload, ensure_ascii=False).encode()),
-            agregado,
-            variavel,
-            localidades,
-            uf_id,
-            None,
-            periodos,
-        ),
-    )
 
 
 def executar(conn, execucao_id=None):
@@ -142,39 +62,6 @@ def valor(conn, municipio_id, ano, indicador):
 
 def nulos(estimada=0, censo=0, pib=0) -> dict:
     return {"pib": pib, "populacao_censo": censo, "populacao_estimada": estimada}
-
-
-@pytest.fixture
-def pop_mg(carregar_fixture):
-    return carregar_fixture("ibge_6579_mg")
-
-
-@pytest.fixture
-def pop_mt(carregar_fixture):
-    return carregar_fixture("ibge_6579_5101837")
-
-
-@pytest.fixture
-def censo_mg(carregar_fixture):
-    return carregar_fixture("ibge_4709_mg")
-
-
-@pytest.fixture
-def pib_mg(carregar_fixture):
-    return carregar_fixture("ibge_5938_mg")
-
-
-@pytest.fixture
-def carregado(conn_teste, pop_mg, pop_mt, censo_mg, pib_mg):
-    """Bronze com as quatro fixtures e 10_silver/ executada uma vez; devolve o ``execucao_id``."""
-    gravar_localidades_de(conn_teste, pop_mg, pop_mt)
-    gravar_agregado(conn_teste, pop_mg, 6579, 9324, uf_id=31)
-    gravar_agregado(conn_teste, pop_mt, 6579, 9324, uf_id=51, localidades=f"N6[{BOA_ESPERANCA}]")
-    gravar_agregado(conn_teste, censo_mg, 4709, 93, uf_id=31)
-    gravar_agregado(conn_teste, pib_mg, 5938, 37, uf_id=31)
-    execucao_id = nova_execucao(conn_teste)
-    executar(conn_teste, execucao_id)
-    return execucao_id
 
 
 def test_arquivo_roda_depois_das_dimensoes():
@@ -317,34 +204,6 @@ def test_bronze_vazia_nao_quebra(conn_teste):
 
 # --- fato_indicador_macro (issue #15) -------------------------------------------------------
 
-def gravar_bcb(conn, payload, serie, data_inicial=date(2026, 9, 3), data_final=date(2026, 12, 3)):
-    """Grava ``payload`` em bronze.bcb_sgs com as colunas do coletor (src/ingestao/bcb.py)."""
-    corpo = json.dumps(payload, ensure_ascii=False).encode()
-    conn.execute(
-        """
-        INSERT INTO bronze.bcb_sgs
-            (execucao_id, fonte, endpoint, parametros, url, http_status, payload, payload_hash,
-             serie_codigo, data_inicial, data_final)
-        VALUES (%s, 'BCB', %s, %s, %s, 200, %s, %s, %s, %s, %s)
-        """,
-        (
-            nova_execucao(conn),
-            f"/dados/serie/bcb.sgs.{serie}/dados",
-            Jsonb({"formato": "json"}),
-            f"https://api.bcb.gov.br/dados/serie/bcb.sgs.{serie}/dados?formato=json",
-            Jsonb(payload),
-            calcular_hash(corpo),
-            serie,
-            data_inicial,
-            data_final,
-        ),
-    )
-
-
-def gravar_ipca(conn, payload, variavel):
-    gravar_agregado(conn, payload, 7060, variavel, localidades=particionador.LOCALIDADES_BRASIL)
-
-
 def etapa_macro(conn, execucao_id) -> tuple:
     return etapa(conn, execucao_id, TABELA_MACRO)
 
@@ -364,24 +223,6 @@ def valor_macro(conn, indicador, data):
 
 def nulos_macro(ipca_12m=0, ipca_mensal=0, selic_meta=0, dolar=0) -> dict:
     return {"dolar": dolar, "ipca_12m": ipca_12m, "ipca_mensal": ipca_mensal, "selic_meta": selic_meta}
-
-
-@pytest.fixture
-def macro(conn_teste, carregar_fixture):
-    """Bronze com IPCA 63 e 2265 e BCB 432 e 10813; 10_silver/ executada uma vez."""
-    dados = {
-        "ipca63": carregar_fixture("ibge_7060_br"),
-        "ipca2265": carregar_fixture("ibge_7060_2265_br"),
-        "selic": carregar_fixture("bcb_432"),
-        "dolar": carregar_fixture("bcb_10813"),
-    }
-    gravar_ipca(conn_teste, dados["ipca63"], 63)
-    gravar_ipca(conn_teste, dados["ipca2265"], 2265)
-    gravar_bcb(conn_teste, dados["selic"], 432)
-    gravar_bcb(conn_teste, dados["dolar"], 10813)
-    execucao_id = nova_execucao(conn_teste)
-    executar(conn_teste, execucao_id)
-    return execucao_id, dados
 
 
 def test_macro_roda_depois_do_municipal():

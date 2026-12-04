@@ -25,7 +25,7 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
-from tests.test_silver_fatos import nova_execucao
+from tests.apoio import nova_execucao
 
 pytestmark = pytest.mark.integracao
 

@@ -24,70 +24,26 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
-from tests.test_silver_fatos import gravar_agregado, gravar_localidades_de, nova_execucao, series
+from tests.apoio import (
+    MUNICIPIOS,
+    SEM_DADOS,
+    A,
+    B,
+    C,
+    E,
+    gravar_agregado,
+    gravar_fatos,
+    gravar_ipca_silver,
+    gravar_localidades_de,
+    meses,
+    nova_execucao,
+    series,
+)
 
 pytestmark = pytest.mark.integracao
 
 PASTA_GOLD = "20_gold"
 ARQUIVO_CALENDARIO = runner.PASTA_SQL / "10_silver" / "01_dim_calendario.sql"
-
-A, B, C, SEM_DADOS, E = "3100001", "3100002", "3100003", "5101837", "5100002"
-
-REGIOES = [(3, "SE", "Sudeste"), (5, "CO", "Centro-Oeste")]
-UFS = [(31, "MG", "Minas Gerais", 3), (51, "MT", "Mato Grosso", 5)]
-MUNICIPIOS = [
-    (A, "Alfa", 31),
-    (B, "Beta", 31),
-    (C, "Gama", 31),
-    (SEM_DADOS, "Boa Esperança do Norte", 51),
-    (E, "Épsilon", 51),
-]
-# (municipio_id, ano, indicador, valor); None = a fonte trouxe "..."
-FATOS = [
-    (A, 2022, "populacao_censo", 100000), (A, 2020, "populacao_estimada", 95000),
-    (A, 2024, "populacao_estimada", 102010), (A, 2025, "populacao_estimada", 103030),
-    (A, 2026, "populacao_estimada", 104060), (A, 2020, "pib", 1425000), (A, 2023, "pib", 2020000),
-    (B, 2022, "populacao_censo", 50000), (B, 2020, "populacao_estimada", 50000),
-    (B, 2024, "populacao_estimada", 50000), (B, 2026, "populacao_estimada", 50000),
-    (B, 2020, "pib", 400000), (B, 2023, "pib", 500000),
-    (C, 2022, "populacao_censo", 20000), (C, 2020, "populacao_estimada", 21000),
-    (C, 2024, "populacao_estimada", 18000), (C, 2026, "populacao_estimada", 17000),
-    (C, 2020, "pib", 420000), (C, 2023, "pib", 600000),
-    (SEM_DADOS, 2024, "populacao_estimada", None), (SEM_DADOS, 2025, "populacao_estimada", 5000),
-    (SEM_DADOS, 2026, "populacao_estimada", 5200),
-    (E, 2022, "populacao_censo", 30000), (E, 2020, "populacao_estimada", 29000),
-    (E, 2024, "populacao_estimada", 30000), (E, 2026, "populacao_estimada", 31000),
-    (E, 2020, "pib", 290000), (E, 2023, "pib", 300000),
-]
-
-
-def meses(ano_inicio: int, ano_fim: int) -> list[date]:
-    return [date(a, m, 1) for a in range(ano_inicio, ano_fim + 1) for m in range(1, 13)]
-
-
-# 2020-01 a 2023-12, tudo 0% menos jul/2020 e jul/2023 (10%); 2024 parcial (3 meses), fora da janela.
-IPCA = {d: Decimal(10) if (d.month == 7 and d.year in (2020, 2023)) else Decimal(0) for d in meses(2020, 2023)}
-IPCA |= {date(2024, m, 1): Decimal(1) for m in (1, 2, 3)}
-
-
-def gravar_fatos(conn, fatos) -> None:
-    with conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
-            " VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (municipio_id, ano, indicador) DO UPDATE SET valor = EXCLUDED.valor",
-            fatos,
-        )
-
-
-def gravar_ipca(conn, valores: dict) -> None:
-    with conn.cursor() as cur:
-        cur.executemany(
-            "INSERT INTO silver.fato_indicador_macro (indicador, data, valor) VALUES ('ipca_mensal', %s, %s)"
-            " ON CONFLICT (indicador, data) DO UPDATE SET valor = EXCLUDED.valor",
-            list(valores.items()),
-        )
-
 
 def executar_gold(conn, execucao_id=None):
     params = {"execucao_id": execucao_id} if execucao_id else {}
@@ -103,21 +59,6 @@ def ler(conn, municipio_id) -> dict:
 
 def coluna(conn, nome) -> dict:
     return dict(conn.execute(f"SELECT municipio_id, {nome} FROM gold.indicadores_municipio").fetchall())
-
-
-@pytest.fixture
-def silver_sintetica(conn_teste):
-    """Calendário, dimensões, fatos e IPCA sintéticos na silver (banco de teste com silver vazia)."""
-    if conn_teste.execute("SELECT count(*) FROM silver.dim_municipio").fetchone()[0]:
-        pytest.skip("silver.dim_municipio do banco de teste não está vazia")
-    conn_teste.execute(ARQUIVO_CALENDARIO.read_text(encoding="utf-8"))
-    with conn_teste.cursor() as cur:
-        cur.executemany("INSERT INTO silver.dim_regiao VALUES (%s, %s, %s)", REGIOES)
-        cur.executemany("INSERT INTO silver.dim_uf VALUES (%s, %s, %s, %s)", UFS)
-        cur.executemany("INSERT INTO silver.dim_municipio (municipio_id, nome, uf_id) VALUES (%s, %s, %s)", MUNICIPIOS)
-    gravar_fatos(conn_teste, FATOS)
-    gravar_ipca(conn_teste, IPCA)
-    return conn_teste
 
 
 @pytest.fixture
@@ -267,7 +208,7 @@ def test_anos_deslocados_seguem_coerentes(silver_sintetica):
         (A, 2027, "populacao_estimada", 105000),
     ])
     # 2024 inteiro a 0%: I(2024)/I(2021) = 1,21 / 1,1 = 1,1. Mês nulo antes da janela (2020) não afeta.
-    gravar_ipca(conn, {d: Decimal(0) for d in meses(2024, 2024)} | {date(2020, 3, 1): None})
+    gravar_ipca_silver(conn, {d: Decimal(0) for d in meses(2024, 2024)} | {date(2020, 3, 1): None})
     executar_gold(conn)
 
     linha = ler(conn, A)
