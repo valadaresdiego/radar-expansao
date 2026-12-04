@@ -409,6 +409,8 @@ erDiagram
 | fonte_pib | text | ex.: `IBGE, tabela 5938, PIB 2023` |
 | atualizado_em | timestamptz | |
 
+Notas de `gold.indicadores_municipio` (`20_gold/01_indicadores_municipio.sql`): uma linha por município de `silver.dim_municipio`. `ano_*`, `janela_*` e `fonte_*` trazem o ano de referência (§5.1) mesmo quando o valor do município é NULL; o número da tabela em `fonte_*` vem de `silver.dim_indicador.agregado`. `motivo_exclusao` junta, separadas por `; ` e nesta ordem, as causas que faltam: `sem estimativa de população <ano>`, `sem Censo <ano>`, `sem PIB <N>`, `sem PIB <N−3>`, `sem população <ano>` (denominador ausente por outro motivo que não o Censo), `sem estimativa posterior ao Censo` e `IPCA incompleto entre <N−3> e <N>`; é NULL quando `dados_suficientes`. Com `radar.execucao_id`, grava a etapa `gold / indicadores_municipio` com `linhas_inseridas` e `nulos` de `populacao`, `pib_per_capita`, `cagr_pop_pct` e `cresc_real_pib_pc_pct`.
+
 **`gold.pesos_ranking`** — pesos por vertical (prepara P2 multivertical e R11)
 | Coluna | Tipo | Nota |
 |---|---|---|
@@ -437,7 +439,7 @@ Função SQL `STABLE` que retorna a tabela abaixo. `p_uf` é a sigla da UF e `p_
 
 Notas de `gold.ranking_expansao`: sem coluna `vertical` (na v1 só existe `academia`); `recorte_tipo` tem `CHECK` em `brasil`/`regiao`/`uf`.
 
-**`gold.vw_regiao_pib_alto`** (view, M5): `regiao_nome`, `municipios`, `municipios_pib_pc_alto`, `pct_pib_pc_alto`.
+**`gold.vw_regiao_pib_alto`** (view, M5; `00_ddl/08_vw_regiao_pib_alto.sql`): `regiao_nome`, `municipios`, `municipios_pib_pc_alto`, `pct_pib_pc_alto`. `municipios` conta os municípios da região **com PIB per capita calculado** (o mesmo universo do P75) e é o denominador de `pct_pib_pc_alto` (0–100, 2 casas). Município sem PIB per capita (ex.: 5101837) fica fora da conta.
 
 **`gold.contexto_macro`** — uma linha por mês, com a evolução de Selic, câmbio e IPCA (nome exigido pelo desafio; base dos gráficos de 24 meses)
 | Coluna | Tipo | Nota |
@@ -576,20 +578,25 @@ Arquivos em `src/transformacao/sql/20_gold/`, todos na **mesma transação** (`T
 - `populacao` = valor de `indicador = 'populacao_estimada'` no **maior ano disponível** (hoje 2026).
 - `pib_mil_reais` = valor de `indicador = 'pib'` no **maior ano disponível** (hoje 2023), com `ano_pib` = esse ano.
 - `ano_populacao` = esse ano.
+- "Maior ano disponível" = `max(ano)` com valor não nulo na silver, **o mesmo para todos os municípios** (não é o maior ano de cada um). Município sem valor nesse ano fica com o indicador NULL e o motivo em `motivo_exclusao`; ele não cai para um ano mais antigo, porque o ranking compara municípios no mesmo ano de referência (PRD §7.1). O ano do Censo também vem de `max(ano)` de `populacao_censo`. Nenhum ano fica fixo no SQL.
 
 ### 5.2 Indicadores derivados
 | Indicador | Fórmula | Hoje |
 |---|---|---|
 | **Crescimento populacional** (`cagr_pop_pct`) | `((pop_ult / pop_censo2022)^(1/(ano_ult − 2022)) − 1) × 100` | Censo 2022 → estimativa 2026 (4 anos) |
-| **População do ano N** (denominador do PIB pc) | estimativa de N se existir; 2022 = Censo; 2023 = interpolação geométrica `censo2022 × (est2024/censo2022)^(1/2)`; anos ≤ 2021 = estimativa da tabela 6579 | |
+| **População do ano N** (denominador do PIB pc) | estimativa de N se existir; N = ano do Censo → Censo; N entre o Censo e a primeira estimativa posterior do município → interpolação geométrica `censo × (est_prox/censo)^((N − ano_censo)/(ano_prox − ano_censo))`; anos antes do Censo = estimativa da tabela 6579; fora disso, NULL | 2023 = `censo2022 × (est2024/censo2022)^(1/2)` |
 | **PIB per capita** (`pib_per_capita`) | `pib_mil_reais × 1000 / pop(N)`, com N = último ano de PIB | 2023 |
 | **Índice de preços anual** `I(a)` | número-índice mensal acumulado de `ipca_mensal` (IBGE 7060/63) desde 2020-01 (`Π(1 + v/100)`), médio no ano `a` | |
 | **Dinamismo** (`cresc_real_pib_pc_pct`) | `((pc(N) / (pc(N−3) × I(N)/I(N−3)))^(1/3) − 1) × 100` | 2020 → 2023 |
-| **Média da UF** (`pib_pc_uf`) | `Σ PIB da UF / Σ população da UF` no ano N (ponderada, é o PIB per capita real da UF) | |
+| **Média da UF** (`pib_pc_uf`) | `Σ PIB da UF / Σ população da UF` no ano N (ponderada, é o PIB per capita real da UF), só com os municípios que têm PIB e população de N | |
 | `acima_media_uf` | `pib_per_capita > pib_pc_uf` | |
-| `pib_pc_alto` | `pib_per_capita ≥ P75 nacional` (`percentile_cont(0.75)`) | |
+| `pib_pc_alto` | `pib_per_capita ≥ P75 nacional` (`percentile_cont(0.75)` sobre os não nulos) | |
 
-O IPCA da tabela 7060 começa em 2020-01, então o deflator cobre `N − 3 ≥ 2020`. Hoje N = 2023 e N − 3 = 2020. Como N só cresce, a cobertura não piora. Se faltar algum mês do ano `a`, `I(a)` fica NULL e o dinamismo também, sem usar média parcial.
+`acima_media_uf` e `pib_pc_alto` comparam o `pib_per_capita` já arredondado (o valor que a tela mostra) e ficam NULL quando ele é NULL. A população interpolada não é arredondada.
+
+O IPCA da tabela 7060 começa em 2020-01, então o deflator cobre `N − 3 ≥ 2020`. Hoje N = 2023 e N − 3 = 2020. Como N só cresce, a cobertura não piora. Se faltar algum mês do ano `a` (sem linha ou com valor NULL), `I(a)` fica NULL e o dinamismo também, sem usar média parcial.
+
+**Mês ausente no meio da série.** A base do número-índice se cancela na razão `I(N)/I(N−3)`, então o SQL acumula o índice a partir de janeiro de N − 3 (resultado idêntico ao da base 2020-01). Consequência: um mês ausente **antes** de N − 3 não afeta nada; um mês ausente **dentro** da janela N − 3 … N (inclusive em N − 2 ou N − 1, que quebram a cadeia) deixa o deflator NULL e o dinamismo NULL para todos os municípios, com o motivo `IPCA incompleto entre <N−3> e <N>`.
 
 Por que a janela da população é Censo 2022 → última estimativa: as estimativas de 2024 em diante partem do Censo 2022; as anteriores partiam de projeções do Censo 2010 e superestimaram muitas cidades. Misturar as duas bases distorce a taxa. Ver ADR-4 (§13).
 

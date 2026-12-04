@@ -131,10 +131,22 @@ def test_gold_tem_exatamente_as_seis_tabelas(conn_teste):
     tabelas = {
         l[0]
         for l in conn_teste.execute(
-            "SELECT table_name FROM information_schema.tables WHERE table_schema = 'gold'"
+            "SELECT table_name FROM information_schema.tables"
+            " WHERE table_schema = 'gold' AND table_type = 'BASE TABLE'"
         )
     }
     assert tabelas == set(COLUNAS_GOLD)
+
+
+def test_view_regiao_pib_alto_tem_as_colunas_da_spec(conn_teste):
+    colunas = [
+        l[0]
+        for l in conn_teste.execute(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'gold' AND table_name = 'vw_regiao_pib_alto' ORDER BY ordinal_position"
+        )
+    ]
+    assert colunas == ["regiao_nome", "municipios", "municipios_pib_pc_alto", "pct_pib_pc_alto"]
 
 
 @pytest.mark.parametrize("tabela", sorted(COLUNAS_GOLD))
