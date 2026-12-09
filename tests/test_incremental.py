@@ -13,7 +13,9 @@ import requests
 from responses import matchers
 
 from src import pipeline
-from src.ingestao import bcb, ibge
+from psycopg.types.json import Jsonb
+
+from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import criar_sessao
 
 URL_432 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados"
@@ -76,6 +78,21 @@ def semear_macro(conn, indicador: str, dia: date) -> None:
         "INSERT INTO silver.fato_indicador_macro (indicador, data, valor) VALUES (%s, %s, 1)",
         (indicador, dia),
     )
+
+
+@pytest.fixture
+def malha_carregada(conn_teste):
+    """Malha já na bronze para as UFs da fixture: a coleta incremental da malha (#38) não faz chamada."""
+    execucao_id = conn_teste.execute(
+        "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('manual', 'ibge', 'full') RETURNING execucao_id"
+    ).fetchone()[0]
+    for uf in (12, 14, 16, 53):
+        conn_teste.execute(
+            malha.SQL_INSERIR_MALHA,
+            (execucao_id, malha.montar_endpoint(uf), Jsonb(malha.montar_parametros()), "u", 200,
+             Jsonb({"type": "FeatureCollection", "features": []}), f"hash-{uf}", uf,
+             malha.QUALIDADE_MALHA, malha.INTRARREGIAO_MALHA),
+        )
 
 
 def semear_municipal(conn, indicador: str, ano: int) -> None:
@@ -197,7 +214,7 @@ def so_populacao_estimada(monkeypatch):
 
 
 def test_sem_periodo_novo_so_chama_periodos_e_localidades_e_reconstroi_a_gold(
-    conn_teste, mock_http, pasta_fixtures, sem_pastas_sql, so_populacao_estimada
+    conn_teste, mock_http, pasta_fixtures, sem_pastas_sql, so_populacao_estimada, malha_carregada
 ):
     semear_municipal(conn_teste, "populacao_estimada", 2026)  # a 6579 termina em 2026
     mockar_localidades_e_periodos(mock_http, pasta_fixtures, corpo(pasta_fixtures, "ibge_6579_periodos"))
@@ -221,7 +238,7 @@ def test_sem_periodo_novo_so_chama_periodos_e_localidades_e_reconstroi_a_gold(
 
 
 def test_surge_2027_na_6579_busca_periodos_2026_e_2027(
-    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada
+    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada, malha_carregada
 ):
     semear_municipal(conn_teste, "populacao_estimada", 2026)
     periodos_json = json.dumps(periodos_com_2027(carregar_fixture)).encode()
@@ -246,7 +263,7 @@ def test_surge_2027_na_6579_busca_periodos_2026_e_2027(
 
 
 def test_duas_execucoes_ibge_no_mesmo_dia_gravam_zero_na_segunda(
-    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada
+    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada, malha_carregada
 ):
     semear_municipal(conn_teste, "populacao_estimada", 2026)
     mockar_localidades_e_periodos(
@@ -268,11 +285,11 @@ def test_duas_execucoes_ibge_no_mesmo_dia_gravam_zero_na_segunda(
         return {e[1]: e[3] for e in etapas(conn_teste, resultado.execucao_id) if e[0] == "bronze"}
 
     assert linhas(primeira)["ibge_agregados"] > 0
-    assert linhas(segunda) == {"ibge_localidades": 0, "ibge_agregados": 0}
+    assert linhas(segunda) == {"ibge_localidades": 0, "ibge_agregados": 0, "ibge_malhas": 0}
 
 
 def test_full_ignora_o_watermark_do_ibge(
-    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada
+    conn_teste, mock_http, pasta_fixtures, carregar_fixture, sem_pastas_sql, so_populacao_estimada, malha_carregada
 ):
     semear_municipal(conn_teste, "populacao_estimada", 2026)
     mockar_localidades_e_periodos(mock_http, pasta_fixtures, corpo(pasta_fixtures, "ibge_6579_periodos"))
@@ -284,6 +301,13 @@ def test_full_ignora_o_watermark_do_ibge(
             url_enviada(f"{BASE_AGREGADOS}/6579/periodos/{todos}/variaveis/9324?localidades=N6[N3[{uf}]]"),
             body=corpo(pasta_fixtures, "ibge_6579_mg"),
             content_type=JSON,
+        )
+
+    for uf in (12, 14, 16, 53):  # --full também recoleta a malha (as respostas iguais não duplicam)
+        mock_http.get(
+            f"{ibge.IBGE_URL_BASE}/api/v3/malhas/estados/{uf}",
+            body=b'{"type": "FeatureCollection", "features": []}',
+            content_type="application/vnd.geo+json",
         )
 
     resultado = rodar(conn_teste, "ibge", full=True)

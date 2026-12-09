@@ -26,6 +26,9 @@ Carga incremental (spec.md §7): sem ``--full`` cada coletor parte do watermark 
 Sem dado novo nenhuma chamada de dados é feita, mas silver, qualidade e gold rodam do mesmo
 jeito e a execução fica registrada com 0 linhas novas. ``--full`` ignora os watermarks.
 ``ops.execucao.modo`` guarda ``incremental`` ou ``full``.
+
+Malha municipal (issue #38, spec.md §2.4, §7): depois do IBGE, ``coletar_malhas`` busca o GeoJSON de cada
+UF. Com ``--full`` todas; sem ele só as UFs que ainda não têm malha na bronze.
 """
 
 import argparse
@@ -41,7 +44,7 @@ import psycopg
 import requests
 
 from src import config, db
-from src.ingestao import bcb, ibge
+from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import ErroColeta, criar_sessao
 from src.transformacao import runner
 
@@ -191,6 +194,40 @@ def coletar_ibge(
         chamadas, inseridas, falhas + falhas_agregados,
     )
     return falhas + falhas_agregados
+
+
+def coletar_malhas(
+    conn: psycopg.Connection,
+    execucao_id,
+    sessao: requests.Session,
+    pausa: float,
+    incremental: bool = False,
+) -> int:
+    """Malha municipal do IBGE → ``bronze.ibge_malhas`` (spec.md §7). Devolve quantas UFs falharam.
+
+    ``--full`` coleta as 27 UFs; no incremental só as UFs que ainda não têm malha na bronze.
+    """
+    inicio = time.perf_counter()
+    resultado = malha.coletar_malhas(conn, execucao_id, sessao=sessao, pausa=pausa, incremental=incremental)
+    for falha in resultado.falhas:
+        registrar_falha_coleta(
+            conn, execucao_id, "ibge_malhas", f"uf {falha.uf_id}", falha.url, falha.status, falha.mensagem
+        )
+    detalhe = f"{resultado.chamadas} chamada(s) de dados; UFs: {', '.join(map(str, resultado.ufs)) or 'nenhuma'}"
+    if resultado.falhas:
+        detalhe += f"; {len(resultado.falhas)} falha(s), ver etapas com status falha"
+    db.registrar_etapa(
+        conn,
+        execucao_id,
+        "bronze",
+        "ibge_malhas",
+        "falha" if resultado.falhas else "sucesso",
+        linhas_inseridas=resultado.inseridas,
+        duracao_ms=_ms_desde(inicio),
+        detalhe=detalhe,
+    )
+    log.info("Malha: %s linha(s) nova(s), %s falha(s)", resultado.inseridas, len(resultado.falhas))
+    return len(resultado.falhas)
 
 
 def coletar_bcb(
@@ -344,6 +381,7 @@ def executar(
         falhas = 0
         if fonte in ("ibge", "todas"):
             falhas += coletar_ibge(conn, execucao_id, sessao, pausa, incremental=not full)
+            falhas += coletar_malhas(conn, execucao_id, sessao, pausa, incremental=not full)
         if fonte in ("bcb", "todas"):
             falhas += coletar_bcb(conn, execucao_id, sessao, incremental=not full)
         checagem_falhou = executar_transformacao(conn, execucao_id)

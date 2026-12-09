@@ -523,3 +523,23 @@ def ler_percentis_municipio(municipio_id: str) -> pd.DataFrame:
     """Percentil (0–100) do município em cada critério, no ranking da faixa padrão, por recorte
     (UF, região, Brasil). Sem linhas: o município não é elegível na faixa padrão."""
     return executar_consulta(SQL_PERCENTIS_MUNICIPIO, {"municipio_id": municipio_id})
+
+
+# --- Malha municipal para o mapa (issue #38, PRD R13) --------------------------------------
+
+SQL_MALHA = """
+SELECT municipio_id, nome, uf_sigla, regiao_sigla, geometria
+FROM gold.malha_municipio
+WHERE (%(uf)s::text IS NULL OR uf_sigla = %(uf)s::text)
+  AND (%(regiao)s::text IS NULL OR regiao_sigla = %(regiao)s::text)
+ORDER BY municipio_id
+"""
+
+
+@st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
+def ler_malha(uf: str | None = None, regiao: str | None = None) -> pd.DataFrame:
+    """``gold.malha_municipio`` do recorte: ``municipio_id``, ``nome``, ``uf_sigla``, ``regiao_sigla`` e
+    ``geometria`` (dict GeoJSON). ``uf``/``regiao`` ``None`` = sem filtro (Brasil: ~5,6 mil polígonos).
+    Município sem malha não aparece; tabela vazia (malha ainda não carregada) → DataFrame vazio.
+    """
+    return executar_consulta(SQL_MALHA, {"uf": uf, "regiao": regiao})

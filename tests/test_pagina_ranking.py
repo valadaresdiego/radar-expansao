@@ -91,6 +91,8 @@ def banco_falso(monkeypatch):
             return pd.DataFrame({"criterio": list(estado["pesos"]), "peso": list(estado["pesos"].values())})
         if sql == dados.SQL_SEM_DADOS:
             return estado["sem_dados"].copy()
+        if sql == dados.SQL_MALHA:  # o mapa tem testes próprios em test_pagina_ranking_mapa.py
+            return pd.DataFrame(columns=["municipio_id", "nome", "uf_sigla", "regiao_sigla", "geometria"])
         if sql in (dados.SQL_RANKING, dados.SQL_FN_RANKING):
             estado["chamadas"].append((sql, dict(params)))
             return estado["ranking"].copy()
