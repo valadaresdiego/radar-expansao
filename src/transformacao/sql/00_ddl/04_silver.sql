@@ -31,8 +31,11 @@ CREATE TABLE IF NOT EXISTS silver.dim_calendario (
     nome_mes   text     NOT NULL,
     inicio_mes date     NOT NULL,
     dia_semana smallint NOT NULL,
-    dia_util   boolean  NOT NULL
+    dia_util   boolean  NOT NULL,
+    feriado    text
 );
+-- O CREATE TABLE IF NOT EXISTS não altera tabela já criada: bancos antigos ganham a coluna aqui.
+ALTER TABLE silver.dim_calendario ADD COLUMN IF NOT EXISTS feriado text;
 
 -- Catálogo fixo: lugar único dos códigos das fontes (spec.md §13.3). Seed em 05_seed_dim_indicador.sql.
 CREATE TABLE IF NOT EXISTS silver.dim_indicador (
@@ -78,7 +81,8 @@ COMMENT ON TABLE silver.dim_indicador IS 'Catálogo fixo de indicadores e lugar 
 COMMENT ON TABLE silver.fato_indicador_municipal IS 'Uma linha por município, ano e indicador; valor NULL quando a fonte não informa (spec.md §3.3, §4)';
 COMMENT ON TABLE silver.fato_indicador_macro IS 'Uma linha por indicador e data; indicadores mensais usam o dia 1 (spec.md §3.3, §4)';
 COMMENT ON COLUMN silver.dim_municipio.mesorregiao_id IS 'Usado no fallback do particionador (spec.md §6)';
-COMMENT ON COLUMN silver.dim_calendario.dia_util IS 'Segunda a sexta; feriados não são considerados';
+COMMENT ON COLUMN silver.dim_calendario.dia_util IS 'Segunda a sexta e não feriado nacional (feriado IS NULL); spec.md §3.3';
+COMMENT ON COLUMN silver.dim_calendario.feriado IS 'Nome do feriado nacional (inclusive em fim de semana); NULL em dia comum (spec.md §3.3)';
 COMMENT ON COLUMN silver.dim_indicador.classificacao IS 'Filtro classificacao= da API Agregados (ex.: 315[7169]); NULL = sem filtro (spec.md §2.2, §3.3)';
 COMMENT ON COLUMN silver.dim_indicador.data_inicio_carga IS 'Início do histórico na carga completa (spec.md §7)';
 COMMENT ON COLUMN silver.fato_indicador_municipal.valor IS 'NULL quando a fonte traz -, ... etc.; nunca zero (spec.md §4 item 4)';

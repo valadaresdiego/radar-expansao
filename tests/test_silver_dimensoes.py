@@ -187,11 +187,11 @@ def test_calendario_cobre_2001_ate_fim_do_ano_seguinte(conn_teste, carregado):
 @pytest.mark.parametrize(
     "data, esperado",
     [
-        # (ano, trimestre, mes, nome_mes, inicio_mes, dia_semana, dia_util)
+        # (ano, trimestre, mes, nome_mes, inicio_mes, dia_semana, dia_util); 1/1/2001 é feriado
         (dt.date(2024, 2, 29), (2024, 1, 2, "fevereiro", dt.date(2024, 2, 1), 4, True)),
         (dt.date(2026, 3, 7), (2026, 1, 3, "março", dt.date(2026, 3, 1), 6, False)),
         (dt.date(2026, 12, 6), (2026, 4, 12, "dezembro", dt.date(2026, 12, 1), 7, False)),
-        (dt.date(2001, 1, 1), (2001, 1, 1, "janeiro", dt.date(2001, 1, 1), 1, True)),
+        (dt.date(2001, 1, 1), (2001, 1, 1, "janeiro", dt.date(2001, 1, 1), 1, False)),
     ],
 )
 def test_colunas_do_calendario(conn_teste, carregado, data, esperado):
@@ -201,6 +201,96 @@ def test_colunas_do_calendario(conn_teste, carregado, data, esperado):
         (data,),
     ).fetchone()
     assert linha == esperado
+
+
+# Feriados nacionais de 2026 (Páscoa em 5/4) e de 2024 (Páscoa em 31/3); (data, nome do feriado).
+FERIADOS_2026 = [
+    (dt.date(2026, 1, 1), "Confraternização Universal"),
+    (dt.date(2026, 2, 16), "Carnaval (segunda-feira)"),
+    (dt.date(2026, 2, 17), "Carnaval (terça-feira)"),
+    (dt.date(2026, 4, 3), "Sexta-feira Santa"),
+    (dt.date(2026, 4, 21), "Tiradentes"),
+    (dt.date(2026, 5, 1), "Dia do Trabalho"),
+    (dt.date(2026, 6, 4), "Corpus Christi"),
+    (dt.date(2026, 9, 7), "Independência do Brasil"),
+    (dt.date(2026, 10, 12), "Nossa Senhora Aparecida"),
+    (dt.date(2026, 11, 2), "Finados"),
+    (dt.date(2026, 11, 15), "Proclamação da República"),  # domingo: registrado mesmo assim
+    (dt.date(2026, 11, 20), "Consciência Negra"),
+    (dt.date(2026, 12, 25), "Natal"),
+]
+
+
+def test_feriados_nacionais_de_2026(conn_teste, carregado):
+    linhas = conn_teste.execute(
+        "SELECT data, feriado FROM silver.dim_calendario"
+        " WHERE ano = 2026 AND feriado IS NOT NULL ORDER BY data"
+    ).fetchall()
+    assert linhas == FERIADOS_2026
+    nao_uteis = conn_teste.execute(
+        "SELECT count(*) FROM silver.dim_calendario WHERE data = ANY(%s) AND dia_util",
+        ([d for d, _ in FERIADOS_2026],),
+    ).fetchone()[0]
+    assert nao_uteis == 0
+
+
+@pytest.mark.parametrize(
+    "data, dia_util",
+    [
+        (dt.date(2026, 12, 25), False),  # Natal
+        (dt.date(2027, 1, 1), False),  # 1º de janeiro
+        (dt.date(2024, 2, 12), False),  # Carnaval 2024 (Páscoa em 31/3)
+        (dt.date(2024, 2, 13), False),
+        (dt.date(2024, 3, 29), False),  # Sexta-feira Santa 2024
+        (dt.date(2024, 5, 30), False),  # Corpus Christi 2024
+        (dt.date(2023, 11, 20), True),  # Consciência Negra: ainda não era feriado nacional
+        (dt.date(2024, 11, 20), False),  # ... a partir de 2024 é
+        (dt.date(2026, 2, 18), True),  # quarta-feira de cinzas: dia útil
+        (dt.date(2026, 12, 24), True),  # véspera de Natal não é feriado
+    ],
+)
+def test_dia_util_respeita_feriados(conn_teste, carregado, data, dia_util):
+    assert conn_teste.execute(
+        "SELECT dia_util FROM silver.dim_calendario WHERE data = %s", (data,)
+    ).fetchone()[0] is dia_util
+
+
+def test_pascoa_calculada_para_anos_conhecidos(conn_teste, carregado):
+    # Sexta-feira Santa = Páscoa - 2: Páscoas de 2001 (15/4), 2008 (23/3), 2019 (21/4), 2025 (20/4).
+    sextas = [
+        d for (d,) in conn_teste.execute(
+            "SELECT data FROM silver.dim_calendario"
+            " WHERE feriado = 'Sexta-feira Santa' AND ano IN (2001, 2008, 2019, 2025) ORDER BY data"
+        )
+    ]
+    assert sextas == [dt.date(2001, 4, 13), dt.date(2008, 3, 21), dt.date(2019, 4, 19), dt.date(2025, 4, 18)]
+
+
+def test_calendario_antigo_sem_feriados_e_atualizado_sem_ruido(conn_teste, carregado):
+    # Simula o calendário de produção anterior à regra: dia_util só por dia da semana, sem feriado.
+    conn_teste.execute(
+        "UPDATE silver.dim_calendario SET feriado = NULL, dia_util = dia_semana < 6"
+    )
+    esperadas = conn_teste.execute(
+        "SELECT count(*) FROM silver.dim_calendario WHERE data = ANY(%s)",
+        ([d for d, _ in FERIADOS_2026],),
+    ).fetchone()[0]
+    assert esperadas == len(FERIADOS_2026)
+
+    segunda = nova_execucao(conn_teste)
+    executar(conn_teste, segunda)
+    inseridas, atualizadas = etapas(conn_teste, segunda)["dim_calendario"]
+    total_feriados = conn_teste.execute(
+        "SELECT count(*) FROM silver.dim_calendario WHERE feriado IS NOT NULL"
+    ).fetchone()[0]
+    assert (inseridas, atualizadas) == (0, total_feriados)
+    assert conn_teste.execute(
+        "SELECT dia_util FROM silver.dim_calendario WHERE data = DATE '2026-12-25'"
+    ).fetchone()[0] is False
+
+    terceira = nova_execucao(conn_teste)
+    executar(conn_teste, terceira)
+    assert etapas(conn_teste, terceira)["dim_calendario"] == (0, 0)
 
 
 def test_bronze_vazia_nao_quebra(conn_teste):
