@@ -22,7 +22,7 @@ transação só (``reconstruir_gold``). Se quem chama já abriu uma transação 
 blocos viram savepoints.
 
 Depois do COMMIT da gold, ``resumo_ia.executar`` gera o resumo por IA de cada recorte (PRD R15, spec.md
-§11.1). Fica fora da transação e nunca muda o status da execução: sem ``ANTHROPIC_API_KEY`` é pulado;
+§11.1). Fica fora da transação e nunca muda o status da execução: sem ``GROQ_API_KEY`` é pulado;
 falha da API ou números reprovados viram etapa ``gold / resumo_ia`` e checagem em ``ops``.
 
 Carga incremental (spec.md §7): sem ``--full`` cada coletor parte do watermark da silver (BCB:

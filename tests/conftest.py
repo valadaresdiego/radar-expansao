@@ -181,6 +181,14 @@ def sem_pastas_sql(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def sem_chave_anthropic(monkeypatch):
-    """Nenhum teste chama a IA por acidente: o pipeline pula o resumo sem ``ANTHROPIC_API_KEY`` (spec.md §11.1)."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+def sem_chave_groq(monkeypatch):
+    """Nenhum teste chama a IA por acidente: o pipeline pula o resumo sem ``GROQ_API_KEY`` (spec.md §11.1)."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def sem_pausa_groq(monkeypatch):
+    """Nenhum teste dorme de verdade entre chamadas ao Groq (a pausa de produção é de segundos)."""
+    from src import config
+
+    monkeypatch.setattr(config, "GROQ_PAUSA_SEGUNDOS", 0.0)

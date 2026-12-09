@@ -211,7 +211,7 @@ def resumo_falso(ranking: pd.DataFrame | None = None, texto: str = "Cidade 1 lid
     ranking = ranking_falso() if ranking is None else ranking
     return {
         "texto": texto,
-        "modelo": "claude-opus-5-5",
+        "modelo": "openai/gpt-oss-120b",
         "prompt_versao": "1",
         "entrada": {"ranking": [{"nome": nome} for nome in ranking.head(5)["nome"]]},
         "gerado_em": datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc),

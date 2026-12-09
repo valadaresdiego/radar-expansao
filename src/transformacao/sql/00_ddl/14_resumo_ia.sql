@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS gold.resumo_ia (
     recorte_tipo  text        NOT NULL CHECK (recorte_tipo IN ('brasil', 'regiao', 'uf')),
     recorte       text        NOT NULL,           -- BR, sigla da região ou sigla da UF
     texto         text        NOT NULL,           -- parágrafo já validado (todo número existe em "entrada")
-    modelo        text        NOT NULL,           -- ex.: claude-opus-5-5
+    modelo        text        NOT NULL,           -- ex.: openai/gpt-oss-120b
     prompt_versao text        NOT NULL,           -- versão de prompts/resumo_ranking.md
     entrada_hash  text        NOT NULL,           -- sha256(entrada canônica + prompt_versao + modelo)
     entrada       jsonb       NOT NULL,           -- exatamente o que a IA recebeu (e a base da validação)

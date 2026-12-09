@@ -1,0 +1,167 @@
+{
+  "recorte": {
+    "tipo": "uf",
+    "nome": "XY"
+  },
+  "municipios_elegiveis": 12,
+  "faixa_populacao": {
+    "minima": 100000,
+    "maxima": 500000,
+    "minima_mil": 100.0,
+    "maxima_mil": 500.0
+  },
+  "pesos_pct": {
+    "crescimento_pop": 25.0,
+    "dinamismo": 25.0,
+    "pib_per_capita": 25.0,
+    "populacao": 25.0
+  },
+  "referencia": {
+    "ano_populacao": 2025,
+    "ano_pib": 2023,
+    "janela_pop": "2010-2022",
+    "janela_pib": "2020-2023"
+  },
+  "ranking": [
+    {
+      "posicao": 1,
+      "nome": "Cidade Alfa",
+      "uf": "XY",
+      "nota_final": 75.4,
+      "notas": {
+        "populacao": 90.5,
+        "pib_per_capita": 80.25,
+        "crescimento_pop": 70.0,
+        "dinamismo": 60.75
+      },
+      "contribuicoes": {
+        "populacao": 22.6,
+        "pib_per_capita": 20.1,
+        "crescimento_pop": 17.5,
+        "dinamismo": 15.2
+      },
+      "indicadores": {
+        "populacao": 299842,
+        "pib_per_capita_reais": 45123.5,
+        "cresc_populacao_pct_ao_ano": 1.8,
+        "cresc_real_pib_pc_pct": 3.2
+      }
+    },
+    {
+      "posicao": 2,
+      "nome": "Cidade Beta",
+      "uf": "XY",
+      "nota_final": 70.1,
+      "notas": {
+        "populacao": 90.5,
+        "pib_per_capita": 80.25,
+        "crescimento_pop": 70.0,
+        "dinamismo": 60.75
+      },
+      "contribuicoes": {
+        "populacao": 22.6,
+        "pib_per_capita": 20.1,
+        "crescimento_pop": 17.5,
+        "dinamismo": 15.2
+      },
+      "indicadores": {
+        "populacao": 210500,
+        "pib_per_capita_reais": 38000.0,
+        "cresc_populacao_pct_ao_ano": 1.2,
+        "cresc_real_pib_pc_pct": 2.1
+      }
+    },
+    {
+      "posicao": 3,
+      "nome": "Cidade Gama",
+      "uf": "XY",
+      "nota_final": 66.0,
+      "notas": {
+        "populacao": 90.5,
+        "pib_per_capita": 80.25,
+        "crescimento_pop": 70.0,
+        "dinamismo": 60.75
+      },
+      "contribuicoes": {
+        "populacao": 22.6,
+        "pib_per_capita": 20.1,
+        "crescimento_pop": 17.5,
+        "dinamismo": 15.2
+      },
+      "indicadores": {
+        "populacao": 180300,
+        "pib_per_capita_reais": 31250.75,
+        "cresc_populacao_pct_ao_ano": 0.9,
+        "cresc_real_pib_pc_pct": 1.5
+      }
+    },
+    {
+      "posicao": 4,
+      "nome": "Cidade Delta",
+      "uf": "XY",
+      "nota_final": 61.3,
+      "notas": {
+        "populacao": 90.5,
+        "pib_per_capita": 80.25,
+        "crescimento_pop": 70.0,
+        "dinamismo": 60.75
+      },
+      "contribuicoes": {
+        "populacao": 22.6,
+        "pib_per_capita": 20.1,
+        "crescimento_pop": 17.5,
+        "dinamismo": 15.2
+      },
+      "indicadores": {
+        "populacao": 150100,
+        "pib_per_capita_reais": 29000.0,
+        "cresc_populacao_pct_ao_ano": 0.7,
+        "cresc_real_pib_pc_pct": 0.8
+      }
+    },
+    {
+      "posicao": 5,
+      "nome": "Cidade Epsilon",
+      "uf": "XY",
+      "nota_final": 55.8,
+      "notas": {
+        "populacao": 90.5,
+        "pib_per_capita": 80.25,
+        "crescimento_pop": 70.0,
+        "dinamismo": 60.75
+      },
+      "contribuicoes": {
+        "populacao": 22.6,
+        "pib_per_capita": 20.1,
+        "crescimento_pop": 17.5,
+        "dinamismo": 15.2
+      },
+      "indicadores": {
+        "populacao": 120900,
+        "pib_per_capita_reais": 27500.0,
+        "cresc_populacao_pct_ao_ano": 0.5,
+        "cresc_real_pib_pc_pct": 0.4
+      }
+    }
+  ],
+  "termometro": {
+    "veredito": "Expandir com cautela",
+    "favoraveis": 1,
+    "desfavoraveis": 1,
+    "total_sinais": 3,
+    "sinais": [
+      {
+        "indicador": "selic",
+        "sinal": "desfavoravel"
+      },
+      {
+        "indicador": "ipca_12m",
+        "sinal": "neutro"
+      },
+      {
+        "indicador": "dolar",
+        "sinal": "favoravel"
+      }
+    ]
+  }
+}

@@ -14,8 +14,8 @@ quando acessadas, porque cada ambiente tem só as suas: o app publicado não tem
 ``SUPABASE_DB_URL`` e o GitHub Actions não tem ``TEST_DB_URL``. Ausente, o
 acesso gera ``ErroConfiguracao`` com o nome da variável, nunca com valores.
 
-``ANTHROPIC_API_KEY`` (resumo por IA, spec.md §11.1) é opcional e só existe no pipeline (GitHub
-Actions ou máquina do engenheiro), nunca no app público. ``ler_anthropic_api_key()`` lê a cada
+``GROQ_API_KEY`` (resumo por IA, spec.md §11.1) é opcional e só existe no pipeline (GitHub
+Actions ou máquina do engenheiro), nunca no app público. ``ler_groq_api_key()`` lê a cada
 chamada e devolve ``None`` sem chave; o valor nunca é logado.
 """
 
@@ -106,9 +106,9 @@ def ler_db_url_app() -> str:
     return valor
 
 
-def ler_anthropic_api_key() -> str | None:
-    """``ANTHROPIC_API_KEY`` ou ``None``: sem chave, o resumo por IA é pulado (spec.md §11.1)."""
-    return ler_variavel("ANTHROPIC_API_KEY")
+def ler_groq_api_key() -> str | None:
+    """``GROQ_API_KEY`` ou ``None``: sem chave, o resumo por IA é pulado (spec.md §11.1)."""
+    return ler_variavel("GROQ_API_KEY")
 
 
 def configurar_logging(nivel: str) -> None:
@@ -126,7 +126,9 @@ IBGE_LIMITE_VALORES = ler_int("IBGE_LIMITE_VALORES", 20000)
 IBGE_PAUSA_SEGUNDOS = ler_float("IBGE_PAUSA_SEGUNDOS", 0.5)
 HTTP_TIMEOUT = ler_int("HTTP_TIMEOUT", 120)
 LOG_LEVEL = ler_nivel_log("LOG_LEVEL", "INFO")
-ANTHROPIC_MODELO = ler_variavel("ANTHROPIC_MODELO") or "claude-opus-5-5"
+GROQ_MODELO = ler_variavel("GROQ_MODELO") or "openai/gpt-oss-120b"
+GROQ_PAUSA_SEGUNDOS = ler_float("GROQ_PAUSA_SEGUNDOS", 20.0)  # entre chamadas; conta em spec.md §11.1
+GROQ_TETO_SEGUNDOS = ler_int("GROQ_TETO_SEGUNDOS", 600)  # tempo total do passo; o resto fica p/ a próxima execução
 
 configurar_logging(LOG_LEVEL)
 

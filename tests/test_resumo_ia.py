@@ -1,9 +1,9 @@
 """Resumo por IA (issue #40, PRD R15, spec.md §11.1): números, entrada, hash, cliente HTTP e pipeline.
 
-Sem rede: ``responses`` + a fixture ``anthropic_messages_resumo.json``. Ela foi MONTADA à mão a partir da
-documentação da Messages API (não há chave para gravar uma resposta real): bloco ``thinking`` vazio
-(``display`` omitido, o padrão), bloco ``text``, ``stop_reason`` e ``usage``. Troque por uma resposta real
-quando houver chave. Os testes com banco rodam em ``TEST_DB_URL``, numa transação desfeita no fim.
+Sem rede: ``responses`` + a fixture ``groq_chat_resumo.json``, uma resposta REAL do Groq
+(``openai/gpt-oss-120b``, 2026-12-09, sem o ``id``) gerada a partir da entrada sintética
+``groq_chat_resumo_entrada.json`` (cidades fictícias). Os testes com banco rodam em ``TEST_DB_URL``,
+numa transação desfeita no fim.
 """
 
 import json
@@ -188,67 +188,156 @@ def test_prompt_sem_cabecalho_de_versao_e_erro(tmp_path):
 
 @pytest.fixture
 def sessao():
-    return http.criar_sessao_api(backoff_fator=0)
+    return http.criar_sessao_api(backoff_fator=0, repetir_429=False)
 
 
 def resposta_api(texto: str, **extra) -> dict:
     return {
-        "id": "msg_teste", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
-        "content": [{"type": "text", "text": texto}],
-        "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
+        "object": "chat.completion", "model": "openai/gpt-oss-120b",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": texto}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
     } | extra  # fmt: skip
 
 
-def test_corpo_da_requisicao_segue_a_messages_api():
-    corpo = resumo_ia.montar_corpo(ENTRADA, PROMPT, "claude-opus-5-5")
-    assert corpo["model"] == "claude-opus-5-5" and corpo["system"] == "Prompt de teste."
-    assert corpo["max_tokens"] == resumo_ia.MAX_TOKENS
-    assert corpo["output_config"] == {"effort": "low"}
-    assert not {"temperature", "top_p", "top_k", "thinking"} & set(corpo)  # 400 nos modelos novos / já é adaptativo
-    assert [m["role"] for m in corpo["messages"]] == ["user"]
-    assert json.loads(corpo["messages"][0]["content"].split("\n", 1)[1]) == ENTRADA
+def erro_groq(mensagem: str = "Rate limit reached") -> dict:
+    return {"error": {"message": mensagem, "type": "tokens", "code": "rate_limit_exceeded"}}
+
+
+LIMITE_POR_MINUTO = "Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000"
+LIMITE_POR_DIA = "Rate limit reached for model `openai/gpt-oss-120b` on tokens per day (TPD): Limit 200000"
+
+
+class Relogio:
+    """Relógio e ``dormir`` falsos: ``dormir`` só avança o relógio (nenhum sleep real) e anota a espera."""
+
+    def __init__(self, passo_por_chamada: float = 0.0):
+        self.agora = 1000.0
+        self.esperas: list[float] = []
+
+    def __call__(self) -> float:
+        return self.agora
+
+    def dormir(self, segundos: float) -> None:
+        self.esperas.append(segundos)
+        self.agora += segundos
+
+
+def test_corpo_da_requisicao_segue_a_api_do_groq():
+    corpo = resumo_ia.montar_corpo(ENTRADA, PROMPT, "openai/gpt-oss-120b")
+    assert corpo["model"] == "openai/gpt-oss-120b"
+    assert corpo["max_completion_tokens"] == resumo_ia.MAX_COMPLETION_TOKENS
+    assert corpo["reasoning_effort"] == "low" and corpo["include_reasoning"] is False
+    assert "reasoning_format" not in corpo  # os gpt-oss não suportam (e é exclusivo de include_reasoning)
+    assert not {"max_tokens", "system", "output_config", "temperature"} & set(corpo)
+    assert [m["role"] for m in corpo["messages"]] == ["system", "user"]
+    assert corpo["messages"][0]["content"] == "Prompt de teste."
+    assert json.loads(corpo["messages"][1]["content"].split("\n", 1)[1]) == ENTRADA
     com_correcao = resumo_ia.montar_corpo(ENTRADA, PROMPT, "m", anterior=("texto ruim", ["999"]))
-    assert [m["role"] for m in com_correcao["messages"]] == ["user", "assistant", "user"]
-    assert "999" in com_correcao["messages"][2]["content"]
+    assert [m["role"] for m in com_correcao["messages"]] == ["system", "user", "assistant", "user"]
+    assert "999" in com_correcao["messages"][3]["content"]
 
 
 @responses.activate
 def test_solicitar_resumo_com_a_resposta_da_fixture(sessao, carregar_fixture):
-    fixture = carregar_fixture("anthropic_messages_resumo")
+    fixture = carregar_fixture("groq_chat_resumo")
     responses.add(responses.POST, URL, json=fixture)
-    texto = resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "claude-opus-5-5", CHAVE, sessao=sessao)
-    assert texto == fixture["content"][1]["text"]  # o bloco thinking vazio é ignorado
+    texto = resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "openai/gpt-oss-120b", CHAVE, sessao=sessao)
+    assert texto == fixture["choices"][0]["message"]["content"]
     pedido = responses.calls[0].request
-    assert pedido.headers["x-api-key"] == CHAVE and pedido.headers["anthropic-version"] == "2023-06-01"
-    assert json.loads(pedido.body)["model"] == "claude-opus-5-5"
-    entrada_do_texto = {"nomes": ["Sete Lagoas"], "notas": [91.2, 87.5], "n": [1, 0, 3]}
-    assert resumo_ia.validar_numeros(texto, entrada_do_texto) == []
+    assert pedido.headers["Authorization"] == f"Bearer {CHAVE}" and "x-api-key" not in pedido.headers
+    assert json.loads(pedido.body)["model"] == "openai/gpt-oss-120b"
+    # O texto real do modelo passa na validação contra a entrada que o gerou.
+    entrada_real = carregar_fixture("groq_chat_resumo_entrada")
+    assert resumo_ia.validar_numeros(texto, entrada_real) == []
+    # E um número trocado no mesmo texto reprova.
+    assert "299.843" in resumo_ia.validar_numeros(texto.replace("299.842", "299.843"), entrada_real)
+
+
+def test_usa_so_o_paragrafo_final_quando_o_raciocinio_vem_no_conteudo():
+    bruto = "<think>\nVou citar 999 cidades e 12,3% de nada.\n</think>\n\nParágrafo final com nota 91,2.\n"
+    assert resumo_ia.extrair_texto(resposta_api(bruto)) == "Parágrafo final com nota 91,2."
+    com_campo = resposta_api("Só o parágrafo.")
+    com_campo["choices"][0]["message"]["reasoning"] = "raciocínio em campo próprio, ignorado"
+    assert resumo_ia.extrair_texto(com_campo) == "Só o parágrafo."
 
 
 @responses.activate
-def test_429_e_529_sao_repetidos_ate_dar_certo(sessao):
-    responses.add(responses.POST, URL, status=429, json={"type": "error", "error": {"type": "rate_limit_error"}})
-    responses.add(responses.POST, URL, status=529, json={"type": "error", "error": {"type": "overloaded_error"}})
+def test_429_por_minuto_espera_o_retry_after_e_repete(sessao):
+    responses.add(
+        responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_MINUTO), headers={"Retry-After": "7"}
+    )
+    responses.add(responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_MINUTO), headers={"Retry-After": "3"})
+    responses.add(responses.POST, URL, json=resposta_api("ok"))
+    relogio = Relogio()
+    texto = resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao, dormir=relogio.dormir)
+    assert texto == "ok" and len(responses.calls) == 3
+    assert relogio.esperas == [7.0, 3.0]  # o Retry-After do Groq, não um backoff fixo
+
+
+@responses.activate
+def test_429_sem_retry_after_usa_a_espera_padrao_e_desiste_depois_das_tentativas(sessao):
+    responses.add(responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_MINUTO))
+    relogio = Relogio()
+    with pytest.raises(ErroColeta) as erro:
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao, dormir=relogio.dormir)
+    assert erro.value.status == 429 and len(responses.calls) == resumo_ia.TENTATIVAS_429
+    assert relogio.esperas == [resumo_ia.ESPERA_429_PADRAO] * (resumo_ia.TENTATIVAS_429 - 1)
+
+
+@responses.activate
+def test_retry_after_enorme_nao_e_limite_por_minuto_e_nao_dorme(sessao):
+    responses.add(responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_MINUTO), headers={"Retry-After": "3600"})
+    relogio = Relogio()
+    with pytest.raises(ErroColeta):
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao, dormir=relogio.dormir)
+    assert relogio.esperas == [] and len(responses.calls) == 1
+
+
+@responses.activate
+def test_429_de_cota_diaria_levanta_sem_esperar(sessao):
+    responses.add(responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_DIA), headers={"Retry-After": "60"})
+    relogio = Relogio()
+    with pytest.raises(resumo_ia.ErroCotaDiaria):
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao, dormir=relogio.dormir)
+    assert relogio.esperas == [] and len(responses.calls) == 1
+
+
+@responses.activate
+def test_espera_do_429_que_passa_do_prazo_levanta_tempo_esgotado(sessao):
+    responses.add(responses.POST, URL, status=429, json=erro_groq(LIMITE_POR_MINUTO), headers={"Retry-After": "30"})
+    relogio = Relogio()
+    with pytest.raises(resumo_ia.ErroTempoEsgotado):
+        resumo_ia.solicitar_resumo(
+            ENTRADA, PROMPT, "m", CHAVE, sessao=sessao, dormir=relogio.dormir, relogio=relogio, prazo=relogio() + 10
+        )
+    assert relogio.esperas == []
+
+
+@responses.activate
+def test_5xx_e_529_sao_repetidos_ate_dar_certo(sessao):
+    responses.add(responses.POST, URL, status=503, json=erro_groq("indisponível"))
+    responses.add(responses.POST, URL, status=529, json=erro_groq("sobrecarga"))
     responses.add(responses.POST, URL, json=resposta_api("ok"))
     assert resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao) == "ok"
     assert len(responses.calls) == 3
 
 
 @responses.activate
-def test_5xx_persistente_vira_erro_sem_vazar_a_chave(sessao):
-    responses.add(responses.POST, URL, status=500, json={"type": "error", "error": {"type": "api_error"}})
-    with pytest.raises(ErroColeta) as erro:
+def test_5xx_persistente_vira_erro_sem_vazar_a_chave(sessao, caplog):
+    responses.add(responses.POST, URL, status=500, json=erro_groq("falha interna"))
+    with caplog.at_level("DEBUG"), pytest.raises(ErroColeta) as erro:
         resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
     assert erro.value.status == 500 and len(responses.calls) == 1 + http.TENTATIVAS
-    assert CHAVE not in str(erro.value) and CHAVE not in erro.value.mensagem
+    assert CHAVE not in str(erro.value) and CHAVE not in erro.value.mensagem and CHAVE not in caplog.text
 
 
 @responses.activate
-def test_401_nao_e_repetido(sessao):
-    responses.add(responses.POST, URL, status=401, json={"type": "error", "error": {"type": "authentication_error"}})
-    with pytest.raises(ErroColeta) as erro:
+def test_401_nao_e_repetido_e_nao_vaza_a_chave(sessao, caplog):
+    responses.add(responses.POST, URL, status=401, json=erro_groq("Invalid API Key"))
+    with caplog.at_level("DEBUG"), pytest.raises(ErroColeta) as erro:
         resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
     assert erro.value.status == 401 and len(responses.calls) == 1
+    assert CHAVE not in str(erro.value) and CHAVE not in caplog.text
 
 
 @responses.activate
@@ -262,15 +351,28 @@ def test_timeout_vira_erro_de_coleta(sessao):
 @pytest.mark.parametrize(
     "resposta",
     [
-        resposta_api("cortado", stop_reason="max_tokens"),
-        resposta_api("", stop_reason="refusal"),
-        resposta_api("x") | {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
+        resposta_api(""),
+        resposta_api("   \n"),
+        resposta_api("<think>raciocínio sem fim"),
+        resposta_api("<think>só raciocínio</think>"),
+        resposta_api("x") | {"choices": []},
+        resposta_api("x") | {"choices": [{"message": {"content": None}, "finish_reason": "stop"}]},
     ],
 )
 @responses.activate
-def test_resposta_cortada_recusada_ou_sem_texto_e_erro(sessao, resposta):
+def test_resposta_sem_texto_utilizavel_e_erro(sessao, resposta):
     responses.add(responses.POST, URL, json=resposta)
     with pytest.raises(ErroResumo):
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
+
+
+@pytest.mark.parametrize("parada", ["length", "content_filter", "tool_calls", None])
+@responses.activate
+def test_finish_reason_diferente_de_stop_e_erro(sessao, parada):
+    resposta = resposta_api("texto até onde deu")
+    resposta["choices"][0]["finish_reason"] = parada
+    responses.add(responses.POST, URL, json=resposta)
+    with pytest.raises(ErroResumo, match="finish_reason"):
         resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
 
 
@@ -278,14 +380,16 @@ def test_politica_de_retry_do_post():
     retry = http.criar_sessao_api().get_adapter(URL).max_retries
     assert retry.allowed_methods == frozenset({"POST"})
     assert set(retry.status_forcelist) == {429, 500, 502, 503, 504, 529}
+    sem_429 = http.criar_sessao_api(repetir_429=False).get_adapter(URL).max_retries
+    assert set(sem_429.status_forcelist) == {500, 502, 503, 504, 529}
 
 
 def test_chave_e_opcional_e_vem_do_ambiente(monkeypatch):
-    assert config.ler_anthropic_api_key() is None
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
-    assert config.ler_anthropic_api_key() is None  # vazio conta como ausente
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
-    assert config.ler_anthropic_api_key() == CHAVE
+    assert config.ler_groq_api_key() is None
+    monkeypatch.setenv("GROQ_API_KEY", "   ")
+    assert config.ler_groq_api_key() is None  # vazio conta como ausente
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
+    assert config.ler_groq_api_key() == CHAVE
 
 
 # --- Com banco: gold sintética --------------------------------------------------------------
@@ -377,10 +481,12 @@ def simular_api(mock_http, gerar=texto_valido, status=200):
 
     def callback(request):
         corpo = json.loads(request.body)
-        entrada = json.loads(corpo["messages"][0]["content"].split("\n", 1)[1])
+        entrada = json.loads(corpo["messages"][1]["content"].split("\n", 1)[1])
         recebidos.append(corpo)
-        if status != 200:
-            return (status, {}, json.dumps({"type": "error", "error": {"type": "x"}}))
+        atual = status(len(recebidos)) if callable(status) else status
+        if atual != 200:
+            codigo, cabecalhos, mensagem = atual if isinstance(atual, tuple) else (atual, {}, "x")
+            return (codigo, cabecalhos, json.dumps(erro_groq(mensagem)))
         return (200, {}, json.dumps(resposta_api(gerar(entrada, corpo))))
 
     mock_http.add_callback(responses.POST, URL, callback=callback, content_type="application/json")
@@ -469,7 +575,7 @@ def test_entrada_nova_chama_a_ia_so_dos_recortes_afetados(gold, mock_http, sessa
     gold.execute("UPDATE gold.ranking_expansao SET score = score - 1 WHERE recorte = 'SP'")
     resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
     assert (resultado.gerados, resultado.inalterados) == (1, 3) and len(recebidos) == 5
-    assert '"nome":"SP"' in recebidos[-1]["messages"][0]["content"]
+    assert '"nome":"SP"' in recebidos[-1]["messages"][1]["content"]
 
 
 def test_numero_inventado_nao_publica_mantem_o_anterior_e_tenta_de_novo(gold, mock_http, sessao):
@@ -480,14 +586,14 @@ def test_numero_inventado_nao_publica_mantem_o_anterior_e_tenta_de_novo(gold, mo
     assert set(resultado.falhas_validacao) == {"brasil:BR", "regiao:SE", "uf:MG", "uf:SP"}
     assert resultado.falhas_validacao["uf:MG"] == ["999,9"]
     assert len(recebidos) == 8  # 2 tentativas por recorte
-    assert [m["role"] for m in recebidos[1]["messages"]] == ["user", "assistant", "user"]
-    assert "999,9" in recebidos[1]["messages"][2]["content"]  # a 2ª tentativa recebe os números reprovados
+    assert [m["role"] for m in recebidos[1]["messages"]] == ["system", "user", "assistant", "user"]
+    assert "999,9" in recebidos[1]["messages"][3]["content"]  # a 2ª tentativa recebe os números reprovados
     assert resumos(gold) == {"MG": ("Resumo antigo.", "hash-antigo")}  # nada publicado; o antigo fica
 
 
 def test_segunda_tentativa_corrige_e_publica(gold, mock_http, sessao):
     def gerar(entrada, corpo):
-        return "Nota 999." if len(corpo["messages"]) == 1 else texto_valido(entrada, corpo)
+        return "Nota 999." if len(corpo["messages"]) == 2 else texto_valido(entrada, corpo)
 
     recebidos = simular_api(mock_http, gerar=gerar)
     resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
@@ -517,6 +623,102 @@ def test_chave_recusada_interrompe_logo(gold, mock_http, sessao):
     assert CHAVE not in json.dumps(resultado.falhas_api)
 
 
+def test_pausa_entre_chamadas_so_conta_chamadas_a_api(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http)
+    relogio = Relogio()
+    kw = {"modelo": "m", "prompt": PROMPT, "sessao": sessao, "dormir": relogio.dormir, "relogio": relogio}
+    resumo_ia.gerar_resumos(gold, CHAVE, pausa_segundos=20, **kw)
+    assert len(recebidos) == 4 and relogio.esperas == [20, 20, 20]  # 4 chamadas, 3 pausas (nenhuma antes da 1ª)
+    relogio.esperas.clear()
+    resumo_ia.gerar_resumos(gold, CHAVE, pausa_segundos=20, **kw)
+    assert len(recebidos) == 4 and relogio.esperas == []  # hash igual: sem chamada, sem pausa
+
+
+def test_pausa_tambem_separa_a_segunda_tentativa(gold, mock_http, sessao):
+    simular_api(mock_http, gerar=lambda e, c: "Nota 999." if len(c["messages"]) == 2 else texto_valido(e, c))
+    relogio = Relogio()
+    resumo_ia.gerar_resumos(
+        gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, pausa_segundos=5, dormir=relogio.dormir, relogio=relogio
+    )
+    assert relogio.esperas == [5] * 7  # 8 chamadas (2 por recorte), 7 pausas
+
+
+def test_pausa_padrao_vem_da_config(gold, mock_http, sessao, monkeypatch):
+    monkeypatch.setattr(config, "GROQ_PAUSA_SEGUNDOS", 9.0)
+    simular_api(mock_http)
+    relogio = Relogio()
+    resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, dormir=relogio.dormir, relogio=relogio)
+    assert relogio.esperas == [9.0, 9.0, 9.0]
+
+
+def test_teto_de_tempo_para_e_deixa_os_restantes_para_a_proxima_execucao(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http)
+    relogio = Relogio()
+    kw = {"modelo": "m", "prompt": PROMPT, "sessao": sessao, "dormir": relogio.dormir, "relogio": relogio}
+    # pausa de 20 s e teto de 50 s: 1ª chamada em t=0, 2ª em t=20, 3ª em t=40; a 4ª (t=60) passa do teto
+    primeira = resumo_ia.gerar_resumos(gold, CHAVE, pausa_segundos=20, teto_segundos=50, **kw)
+    assert primeira.gerados == 3 and primeira.adiados == 1 and primeira.teto_atingido
+    assert not primeira.houve_falha and primeira.interrompido is None  # adiar não é falha
+    assert len(recebidos) == 3 and len(resumos(gold)) == 3
+    # a próxima execução só chama o que faltou (os 3 gravados têm hash igual)
+    segunda = resumo_ia.gerar_resumos(gold, CHAVE, pausa_segundos=20, teto_segundos=50, **kw)
+    assert (segunda.gerados, segunda.inalterados, segunda.adiados) == (1, 3, 0) and len(recebidos) == 4
+    assert set(resumos(gold)) == RECORTES_COM_RANKING
+
+
+def test_teto_ja_estourado_nao_chama_ninguem_mas_ainda_conta_os_inalterados(gold, mock_http, sessao):
+    relogio = Relogio()  # mock_http sem rota: qualquer chamada quebraria
+    resultado = resumo_ia.gerar_resumos(
+        gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, dormir=relogio.dormir, relogio=relogio, teto_segundos=0
+    )
+    assert (resultado.gerados, resultado.adiados, resultado.sem_elegiveis) == (0, 4, 2)
+
+
+def test_429_por_minuto_espera_e_o_recorte_e_gerado(gold, mock_http, sessao):
+    def status(n):  # n = nº da chamada (1ª = 1): a 2ª bate no limite; a repetição passa
+        return (429, {"Retry-After": "12"}, LIMITE_POR_MINUTO) if n == 2 else 200
+
+    recebidos = simular_api(mock_http, status=status)
+    relogio = Relogio()
+    resultado = resumo_ia.gerar_resumos(
+        gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, pausa_segundos=0, dormir=relogio.dormir, relogio=relogio
+    )
+    assert resultado.gerados == 4 and not resultado.houve_falha and len(recebidos) == 5
+    assert relogio.esperas == [12.0]
+
+
+def test_429_de_cota_diaria_interrompe_o_restante(gold, mock_http, sessao):
+    def status(n):
+        return (429, {"Retry-After": "3000"}, LIMITE_POR_DIA) if n >= 2 else 200
+
+    recebidos = simular_api(mock_http, status=status)
+    relogio = Relogio()
+    resultado = resumo_ia.gerar_resumos(
+        gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, dormir=relogio.dormir, relogio=relogio
+    )
+    assert resultado.gerados == 1 and len(recebidos) == 2  # a 2ª bateu na cota; as outras nem foram tentadas
+    assert "cota diária" in resultado.interrompido and resultado.houve_falha
+    assert relogio.esperas == []
+    assert len(resumos(gold)) == 1
+
+
+def test_429_que_nao_passa_conta_como_falha_da_api(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http, status=lambda n: (429, {"Retry-After": "1"}, LIMITE_POR_MINUTO))
+    relogio = Relogio()
+    resultado = resumo_ia.gerar_resumos(
+        gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao, dormir=relogio.dormir, relogio=relogio
+    )
+    assert resultado.gerados == 0 and len(resultado.falhas_api) == 3 and "3 falhas seguidas" in resultado.interrompido
+    assert len(recebidos) == 3 * resumo_ia.TENTATIVAS_429
+
+
+def test_chave_nao_vaza_para_o_resultado_nem_para_o_log(gold, mock_http, sessao, caplog):
+    simular_api(mock_http, status=401)
+    with caplog.at_level("DEBUG"):
+        resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert CHAVE not in caplog.text and CHAVE not in json.dumps(resultado.falhas_api) and CHAVE not in str(resultado)
+
+
 def checagens(conn, execucao_id) -> list:
     return conn.execute(
         "SELECT camada, checagem, bloqueante, passou, detalhe FROM ops.checagem_qualidade WHERE execucao_id = %s",
@@ -539,7 +741,7 @@ def test_sem_chave_pula_sem_chamar_a_api_nem_registrar(gold, mock_http):
 
 
 def test_executar_registra_etapa_e_checagem_aprovada(gold, mock_http, sessao, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     simular_api(mock_http)
     execucao_id = nova_execucao(gold)
     resumo_ia.executar(gold, execucao_id, sessao=sessao)
@@ -553,8 +755,18 @@ def test_executar_registra_etapa_e_checagem_aprovada(gold, mock_http, sessao, mo
     assert etapas_resumo(gold, segunda)[0][2] == 0 and checagens(gold, segunda) == []
 
 
+def test_executar_registra_o_teto_de_tempo_no_detalhe(gold, mock_http, sessao, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
+    monkeypatch.setattr(config, "GROQ_TETO_SEGUNDOS", 0)  # mock_http sem rota: nenhuma chamada
+    execucao_id = nova_execucao(gold)
+    resumo_ia.executar(gold, execucao_id, sessao=sessao)
+    [(_, status, inseridas, detalhe)] = etapas_resumo(gold, execucao_id)
+    assert (status, inseridas) == ("sucesso", 0)
+    assert "teto de tempo atingido: 4 recorte(s) ficam para a próxima execução" in detalhe
+
+
 def test_numero_reprovado_grava_checagem_nao_bloqueante(gold, mock_http, sessao, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     simular_api(mock_http, gerar=lambda e, c: "Nota 999.")
     execucao_id = nova_execucao(gold)
     resumo_ia.executar(gold, execucao_id, sessao=sessao)
@@ -566,7 +778,7 @@ def test_numero_reprovado_grava_checagem_nao_bloqueante(gold, mock_http, sessao,
 
 
 def test_erro_inesperado_nao_derruba_o_passo(gold, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     monkeypatch.setattr(resumo_ia, "gerar_resumos", lambda *a, **k: 1 / 0)
     execucao_id = nova_execucao(gold)
     assert resumo_ia.executar(gold, execucao_id) is None
@@ -576,7 +788,7 @@ def test_erro_inesperado_nao_derruba_o_passo(gold, monkeypatch):
 
 def test_erro_de_sql_no_resumo_nao_envenena_a_transacao_de_quem_chama(gold, monkeypatch):
     """Um erro de SQL dentro do passo é desfeito no savepoint: a falha é registrada e a conexão segue usável."""
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     monkeypatch.setattr(resumo_ia, "gerar_resumos", lambda conn, *a, **k: conn.execute("SELECT * FROM tabela_que_nao_existe"))
     execucao_id = nova_execucao(gold)
     assert resumo_ia.executar(gold, execucao_id) is None
@@ -586,7 +798,7 @@ def test_erro_de_sql_no_resumo_nao_envenena_a_transacao_de_quem_chama(gold, monk
 
 
 def test_pipeline_com_api_fora_nao_muda_o_status_da_execucao(gold, mock_http, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
     monkeypatch.setattr(pipeline, "executar_transformacao", lambda *a, **k: False)
     simular_api(mock_http, status=401)
@@ -597,7 +809,7 @@ def test_pipeline_com_api_fora_nao_muda_o_status_da_execucao(gold, mock_http, mo
 
 
 def test_pipeline_nao_gera_resumo_se_a_gold_nao_foi_reconstruida(gold, mock_http, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
     monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
     monkeypatch.setattr(pipeline, "executar_transformacao", lambda *a, **k: True)  # checagem bloqueante falhou
     resultado = pipeline.executar(gold, "bcb", gatilho="manual", pausa=0)  # sem rota no mock: chamar quebraria
