@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import psycopg
 from pandas.io.formats.style import Styler
 from psycopg.types.json import Jsonb
 from streamlit import dataframe_util
@@ -29,6 +30,16 @@ UFS_IBGE = {
 }
 PASTA_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 ARQUIVO_CALENDARIO = runner.PASTA_SQL / "10_silver" / "01_dim_calendario.sql"
+
+
+# Teto de cada comando nos testes (issue #106): um plano ruim vira falha rápida (QueryCanceled), não uma
+# suíte parada por 40 minutos. O comando mais lento da suíte leva ~1 s.
+TEMPO_MAXIMO_COMANDO = "60s"
+
+
+def conectar_teste(url: str) -> psycopg.Connection:
+    """Conexão no banco de teste com ``statement_timeout`` (``TEMPO_MAXIMO_COMANDO``)."""
+    return psycopg.connect(url, connect_timeout=5, options=f"-c statement_timeout={TEMPO_MAXIMO_COMANDO}")
 
 
 # "Hoje" dos testes de SQL: vai como ``radar.data_referencia`` (spec.md §4). Nenhum teste lê o relógio.

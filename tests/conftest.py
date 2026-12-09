@@ -33,6 +33,7 @@ from tests.apoio import (
     UFS_SINTETICAS,
     carregar_macro,
     carregar_silver_ibge,
+    conectar_teste,
     gravar_fatos,
     gravar_ipca_silver,
 )
@@ -65,7 +66,7 @@ def banco_teste() -> str:
     except travas.ErroBancoDeProducao as erro:
         pytest.exit(str(erro), returncode=2)
     try:
-        conn = psycopg.connect(url, connect_timeout=5)
+        conn = conectar_teste(url)
     except psycopg.OperationalError:
         pytest.skip(travas.MOTIVO_BANCO_INACESSIVEL)
     with conn:
@@ -77,9 +78,10 @@ def banco_teste() -> str:
 def conn_teste(banco_teste):
     """Conexão no banco de teste dentro de uma transação desfeita (ROLLBACK) no fim do teste.
 
-    O runner aninha como savepoint. Nenhum teste precisa de DROP/TRUNCATE.
+    O runner aninha como savepoint. Nenhum teste precisa de DROP/TRUNCATE. Cada comando tem o teto
+    ``TEMPO_MAXIMO_COMANDO`` (issue #106).
     """
-    with psycopg.connect(banco_teste, connect_timeout=5) as conn:
+    with conectar_teste(banco_teste) as conn:
         with conn.transaction(force_rollback=True):
             yield conn
 

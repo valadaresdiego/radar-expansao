@@ -8,7 +8,6 @@ BCB são de datas fixas e a checagem de lacuna olha o último ano até a data de
 Cada teste de falha estraga um ponto desse cenário direto na silver.
 """
 
-import psycopg
 import pytest
 
 from src import db, pipeline
@@ -18,6 +17,7 @@ from tests.apoio import (
     DATA_REFERENCIA,
     carregar_macro,
     carregar_silver_ibge,
+    conectar_teste,
     ler_fixture,
     nova_execucao,
 )
@@ -110,7 +110,7 @@ def montar_silver_ok(conn_teste) -> None:
 @pytest.fixture(scope="module")
 def conn_modulo(banco_teste):
     """Cenário ``silver_ok`` montado uma vez por módulo, numa transação que só se desfaz no fim."""
-    with psycopg.connect(banco_teste, connect_timeout=5) as conn, conn.transaction(force_rollback=True):
+    with conectar_teste(banco_teste) as conn, conn.transaction(force_rollback=True):
         if conn.execute("SELECT count(*) FROM silver.dim_municipio").fetchone()[0]:
             pytest.skip("silver.dim_municipio do banco de teste não está vazia")
         montar_silver_ok(conn)
