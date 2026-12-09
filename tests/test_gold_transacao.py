@@ -20,11 +20,12 @@ CHECAGENS = ["pesos_soma_1", "ranking_contrib_igual_score", "ranking_recortes_el
 
 
 def checagens(conn, execucao_id) -> dict:
+    """Só as bloqueantes; os alertas ficam em tests/test_gold_alertas.py."""
     return {
         c: (b, p, d)
         for c, b, p, d in conn.execute(
             "SELECT checagem, bloqueante, passou, detalhe FROM ops.checagem_qualidade"
-            " WHERE execucao_id = %s AND camada = 'gold'",
+            " WHERE execucao_id = %s AND camada = 'gold' AND bloqueante",
             (execucao_id,),
         )
     }
