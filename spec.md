@@ -339,7 +339,10 @@ erDiagram
 | nome_mes | text | `janeiro` … `dezembro` |
 | inicio_mes | date | dia 1 do mês (chave de agregação mensal) |
 | dia_semana | smallint | ISO, 1 = segunda |
-| dia_util | boolean | segunda a sexta (feriados não são considerados) |
+| dia_util | boolean | segunda a sexta **e** `feriado IS NULL` |
+| feriado | text NULL | nome do feriado nacional (também quando cai no fim de semana); `NULL` em dia comum. Coluna criada por `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` em `00_ddl/04_silver.sql` (bancos antigos precisam do `--ddl`) |
+
+Feriados nacionais (os dias em que o BCB não publica cotação), calculados em `10_silver/01_dim_calendario.sql`, sem lista fixa de anos: 1º/jan, Carnaval (segunda e terça, Páscoa −48 e −47), Sexta-feira Santa (Páscoa −2), Tiradentes (21/abr), Dia do Trabalho (1º/mai), Corpus Christi (Páscoa +60), Independência (7/set), Aparecida (12/out), Finados (2/nov), Proclamação da República (15/nov), Consciência Negra (20/nov, só de 2024 em diante, Lei 14.759/2023) e Natal (25/dez). A Páscoa vem do algoritmo de Meeus/Jones/Butcher em SQL. Não entram feriados estaduais, municipais nem pontos facultativos (24 e 31/dez, quarta-feira de cinzas). O upsert atualiza linhas já existentes (calendário antigo sem feriados) e conta como atualizada só a linha que mudou.
 
 **`silver.dim_indicador`** — seed fixo, um registro por indicador
 | Coluna | Tipo | Nota |
@@ -451,7 +454,7 @@ Notas de `gold.ranking_expansao`: sem coluna `vertical` (na v1 só existe `acade
 |---|---|---|
 | mes | date PK | dia 1 (`dim_calendario.inicio_mes`) |
 | selic_meta | numeric | último valor não nulo do mês |
-| dolar_fim_mes | numeric | último dia útil do mês com cotação (série 10813) |
+| dolar_fim_mes | numeric | último dia útil (sem feriados, §3.3) do mês com cotação (série 10813) |
 | dolar_media | numeric | média das cotações não nulas do mês |
 | ipca_mensal | numeric | IBGE 7060/63 |
 | ipca_12m | numeric | IBGE 7060/2265 |
@@ -942,7 +945,7 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | `valor_positivo` | sim | nenhum `valor <= 0` em `populacao_*` e `pib` (NULL é ignorado; PIB negativo da fonte já chega NULL, §4 item 4) |
 | `calendario_cobre_fatos` | sim | `min(dim_calendario.data) <= 2001-01-01` e `max(data)` ≥ maior data dos fatos (`data_referencia` e `data`) |
 | `cobertura_populacao` | não | municípios com `populacao_estimada` não nula no último ano ≥ 99,9% de `dim_municipio` |
-| `serie_bcb_sem_lacuna` | não | para cada indicador diário com `serie_sgs` em `dim_indicador`: entre observações consecutivas (e entre a última e hoje) nunca mais de 5 dias úteis de `dim_calendario.dia_util` sem dado, nos últimos 12 meses até `radar.data_referencia` (sem o parâmetro, `current_date`; §4) |
+| `serie_bcb_sem_lacuna` | não | para cada indicador diário com `serie_sgs` em `dim_indicador`: entre observações consecutivas (e entre a última e hoje) nunca mais de 5 dias úteis de `dim_calendario.dia_util` (que já exclui os feriados nacionais, §3.3) sem dado, nos últimos 12 meses até `radar.data_referencia` (sem o parâmetro, `current_date`; §4) |
 | `ipca_sem_mes_faltando` | não | para cada indicador macro mensal de `dim_indicador`: todos os meses de `data_inicio_carga` até o último mês com linha (linha com valor NULL conta como presente) |
 | `particao_municipios_completos` | não | §6.4; camada `bronze` |
 

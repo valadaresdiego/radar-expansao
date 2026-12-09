@@ -309,6 +309,34 @@ def test_lacuna_de_mais_de_5_dias_uteis_na_serie_bcb_alerta(conn_cenario, silver
     assert "dolar" not in resultado["serie_bcb_sem_lacuna"][3]
 
 
+def apagar_selic_em_torno_do_carnaval(conn):
+    """Sem cotação de 13 a 20/02/2026: sexta, Carnaval (16 e 17, feriados), quarta, quinta e sexta."""
+    conn.execute(
+        "DELETE FROM silver.fato_indicador_macro WHERE indicador = 'selic_meta'"
+        " AND data BETWEEN DATE '2026-02-13' AND DATE '2026-02-20'"
+    )
+
+
+def test_carnaval_nao_conta_como_lacuna_na_serie_bcb(conn_cenario, silver_ok):
+    apagar_selic_em_torno_do_carnaval(conn_cenario)
+
+    assert passou(rodar_checagens(conn_cenario, silver_ok), "serie_bcb_sem_lacuna")
+
+
+def test_mesmo_buraco_do_carnaval_alertaria_sem_a_regra_de_feriados(conn_cenario, silver_ok):
+    apagar_selic_em_torno_do_carnaval(conn_cenario)
+    # Calendário antigo: Carnaval vira dia útil, o buraco passa a ter 6 dias úteis (> 5).
+    conn_cenario.execute(
+        "UPDATE silver.dim_calendario SET dia_util = true, feriado = NULL"
+        " WHERE data IN (DATE '2026-02-16', DATE '2026-02-17')"
+    )
+
+    resultado = rodar_checagens(conn_cenario, silver_ok)
+
+    assert not passou(resultado, "serie_bcb_sem_lacuna")
+    assert "selic_meta" in resultado["serie_bcb_sem_lacuna"][3]
+
+
 def test_serie_bcb_parada_ate_hoje_alerta(conn_cenario, silver_ok):
     conn_cenario.execute(
         "DELETE FROM silver.fato_indicador_macro WHERE indicador = 'dolar' AND data > %s::date - 15",

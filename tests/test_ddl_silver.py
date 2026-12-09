@@ -31,6 +31,7 @@ COLUNAS_SILVER = {
         "inicio_mes": "date",
         "dia_semana": "smallint",
         "dia_util": "boolean",
+        "feriado": "text",
     },
     "dim_indicador": {
         "indicador": "text",
