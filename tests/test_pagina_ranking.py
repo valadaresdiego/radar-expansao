@@ -4,6 +4,7 @@ Sem banco e sem rede: ``dados.executar_consulta`` devolve DataFrames fixos confo
 """
 
 import base64
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -184,7 +185,7 @@ def test_outra_faixa_chama_fn_ranking(banco_falso):
     next(n for n in app.sidebar.number_input if n.label.startswith("População mínima")).set_value(50).run()
     sql, params = banco_falso["chamadas"][-1]
     assert sql == dados.SQL_FN_RANKING
-    assert params == {"uf": "MG", "regiao": None, "pop_min": 50000, "pop_max": 500000}
+    assert params == {"uf": "MG", "regiao": None, "pop_min": 50000, "pop_max": 500000, "pesos": None}
 
 
 def test_filtro_sem_resultado_sugere_ampliar_a_faixa(banco_falso):
@@ -273,3 +274,84 @@ def test_sem_banco_mostra_erro_amigavel(monkeypatch):
     assert not app.exception
     assert app.error[0].value == c.MENSAGEM_ERRO_BANCO
     assert not app.title
+
+
+# --- Pesos ajustáveis (issue #36, PRD R11) -------------------------------------------------------
+
+
+def slider(app, criterio: str):
+    nome = c.CRITERIOS[criterio].nome
+    return next(s for s in app.slider if s.label == nome)
+
+
+def botao(app, rotulo: str):
+    return next(b for b in app.button if b.label == rotulo)
+
+
+def avisos(app) -> str:
+    return " ".join(w.value for w in app.warning)
+
+
+def test_sliders_comecam_no_padrao_do_banco_e_sem_aviso(banco_falso):
+    app = rodar()
+    assert not app.exception
+    assert [slider(app, k).value for k in PESOS] == [30.0, 30.0, 25.0, 15.0]  # lidos de gold.pesos_ranking
+    assert "Pesos personalizados" not in avisos(app)
+    assert banco_falso["chamadas"][-1][0] == dados.SQL_RANKING  # padrão: tabela materializada
+
+
+def test_padrao_vem_do_banco_e_nao_do_codigo(banco_falso):
+    banco_falso["pesos"] = {"populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}
+    app = rodar()
+    assert [slider(app, k).value for k in banco_falso["pesos"]] == [40.0, 30.0, 20.0, 10.0]
+
+
+def test_pesos_somando_100_recalculam_com_p_pesos_e_avisam(banco_falso):
+    app = rodar()
+    slider(app, "populacao").set_value(40.0).run()
+    assert "somam 110%" in app.error[0].value  # 40+30+25+15: bloqueado
+    slider(app, "dinamismo").set_value(5.0).run()  # 40+30+25+5 = 100
+
+    sql, params = banco_falso["chamadas"][-1]
+    assert sql == dados.SQL_FN_RANKING  # pesos personalizados: sempre a função, mesmo na faixa padrão
+    assert json.loads(params["pesos"]) == {
+        "populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.25, "dinamismo": 0.05,
+    }
+    assert "Pesos personalizados" in avisos(app)
+    assert "40% × nota de tamanho de mercado" in textos(app)  # o bloco "Como é calculado" reflete os pesos em uso
+    assert "5% × nota de dinamismo econômico" in textos(app)
+
+
+def test_soma_diferente_de_100_bloqueia_e_mantem_o_ultimo_valido(banco_falso):
+    app = rodar()
+    antes = len(banco_falso["chamadas"])
+    slider(app, "populacao").set_value(50.0).run()  # soma 120%
+
+    assert "somam 120%" in app.error[0].value and "precisam somar 100%" in app.error[0].value
+    assert all(sql == dados.SQL_RANKING for sql, _ in banco_falso["chamadas"][antes:])  # segue com o padrão
+    assert "Pesos personalizados" not in avisos(app)
+
+
+def test_voltar_ao_padrao_restaura_os_pesos_da_tabela(banco_falso):
+    app = rodar()
+    slider(app, "populacao").set_value(40.0).run()
+    slider(app, "dinamismo").set_value(5.0).run()
+    assert "Pesos personalizados" in avisos(app)
+
+    botao(app, "Voltar ao padrão").click().run()
+
+    assert [slider(app, k).value for k in PESOS] == [30.0, 30.0, 25.0, 15.0]
+    assert "Pesos personalizados" not in avisos(app)
+    assert not app.error
+    assert "30% × nota de tamanho de mercado" in textos(app)
+
+
+def test_pesos_personalizados_voltando_aos_valores_padrao_nao_avisam(banco_falso):
+    app = rodar()
+    slider(app, "populacao").set_value(40.0).run()
+    slider(app, "dinamismo").set_value(5.0).run()
+    slider(app, "populacao").set_value(30.0).run()
+    slider(app, "dinamismo").set_value(15.0).run()
+    assert "Pesos personalizados" not in avisos(app)
+    assert "30% × nota de tamanho de mercado" in textos(app)
+

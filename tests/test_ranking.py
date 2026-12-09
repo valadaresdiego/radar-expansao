@@ -22,6 +22,9 @@ gold.pesos_ranking). Pesos do seed: 0,30 / 0,30 / 0,25 / 0,15. Valores conferido
 
 from decimal import Decimal
 
+import json
+
+import psycopg
 import pytest
 
 from src.transformacao import runner
@@ -188,14 +191,19 @@ def test_pesos_vem_da_tabela(indicadores):
 
 def test_nenhum_peso_escrito_no_corpo_da_funcao(indicadores):
     corpo = indicadores.execute(
-        "SELECT prosrc FROM pg_proc WHERE oid = 'gold.fn_ranking(text, text, int, int, text)'::regprocedure"
+        "SELECT prosrc FROM pg_proc WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure"
+    ).fetchone()[0]
+    corpo_pesos = indicadores.execute(
+        "SELECT prosrc FROM pg_proc WHERE oid = 'gold.fn_pesos_ranking(text, jsonb)'::regprocedure"
     ).fetchone()[0]
     pesos = [l[0] for l in indicadores.execute("SELECT DISTINCT peso FROM gold.pesos_ranking")]
 
-    assert "gold.pesos_ranking" in corpo
+    assert "gold.fn_pesos_ranking" in corpo
+    assert "gold.pesos_ranking" in corpo_pesos
     for peso in pesos:
         for forma in {str(peso), str(peso.normalize()), f"{peso:.2f}"}:
             assert forma not in corpo, f"peso {forma} escrito no SQL da função"
+            assert forma not in corpo_pesos, f"peso {forma} escrito no SQL de fn_pesos_ranking"
 
 
 def test_vertical_sem_os_quatro_pesos_nao_devolve_linhas(indicadores):
@@ -209,14 +217,83 @@ def test_vertical_sem_os_quatro_pesos_nao_devolve_linhas(indicadores):
 def test_funcao_e_stable_com_a_assinatura_da_spec(indicadores):
     volatilidade, argumentos = indicadores.execute(
         "SELECT provolatile, pg_get_function_arguments(oid) FROM pg_proc"
-        " WHERE oid = 'gold.fn_ranking(text, text, int, int, text)'::regprocedure"
+        " WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure"
     ).fetchone()
 
     assert volatilidade == "s"
     assert argumentos == (
         "p_uf text DEFAULT NULL::text, p_regiao text DEFAULT NULL::text, p_pop_min integer DEFAULT 100000,"
-        " p_pop_max integer DEFAULT 500000, p_vertical text DEFAULT 'academia'::text"
+        " p_pop_max integer DEFAULT 500000, p_vertical text DEFAULT 'academia'::text,"
+        " p_pesos jsonb DEFAULT NULL::jsonb"
     )
+
+
+# --- pesos personalizados (p_pesos, issue #36, PRD R11) -------------------------------------------
+
+PESOS_CRITERIOS = ("populacao", "pib_per_capita", "crescimento_pop", "dinamismo")
+
+
+def json_pesos(**pesos) -> str:
+    return json.dumps(pesos)
+
+
+def pesos_da_tabela(conn) -> dict[str, float]:
+    linhas = conn.execute("SELECT criterio, peso FROM gold.pesos_ranking WHERE vertical = 'academia'").fetchall()
+    return {criterio: float(peso) for criterio, peso in linhas}
+
+
+def test_pesos_explicitos_iguais_aos_da_tabela_dao_o_resultado_padrao(indicadores):
+    padrao = ranking(indicadores)
+    explicito = ranking(indicadores, p_pesos=json.dumps(pesos_da_tabela(indicadores)))
+
+    assert padrao and explicito == padrao
+
+
+def test_pesos_diferentes_mudam_score_e_contribuicoes_e_a_soma_fecha(indicadores):
+    padrao = {l["municipio_id"]: l for l in ranking(indicadores, p_uf="MG")}
+    novos = {"populacao": 1, "pib_per_capita": 0, "crescimento_pop": 0, "dinamismo": 0}
+    linhas = ranking(indicadores, p_uf="MG", p_pesos=json.dumps(novos))
+
+    assert ids(linhas) == [ALFA, BETA, GAMA]  # só população pesa: ordem por população
+    for linha in linhas:
+        assert linha["score"] == linha["pctl_populacao"]
+        assert linha["contrib_pib_pc"] == linha["contrib_cresc_pop"] == linha["contrib_dinamismo"] == 0
+        assert sum(linha[c] for c in COLUNAS_CONTRIB) == linha["score"]
+        assert linha["pctl_populacao"] == padrao[linha["municipio_id"]]["pctl_populacao"]  # notas não mudam
+    assert [l["score"] for l in linhas] != [padrao[i]["score"] for i in ids(linhas)]
+
+
+def test_p_pesos_ignora_a_tabela_e_a_vertical(indicadores):
+    pesos = json_pesos(populacao=0.4, pib_per_capita=0.3, crescimento_pop=0.2, dinamismo=0.1)
+    indicadores.execute("DELETE FROM gold.pesos_ranking WHERE vertical = 'academia'")
+
+    assert ranking(indicadores, p_uf="MG") == []
+    assert len(ranking(indicadores, p_uf="MG", p_pesos=pesos)) == 3
+    assert len(ranking(indicadores, p_uf="MG", p_vertical="inexistente", p_pesos=pesos)) == 3
+
+
+@pytest.mark.parametrize(
+    "pesos, trecho",
+    [
+        ({"populacao": 0.5, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}, "somar 1"),
+        ({"populacao": 0.3, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}, "somar 1"),
+        ({"populacao": 0.5, "pib_per_capita": 0.3, "crescimento_pop": 0.2}, "falta o criterio"),
+        ({"populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1, "x": 0},
+         "criterio desconhecido"),
+        ({"populacao": 1.2, "pib_per_capita": -0.2, "crescimento_pop": 0, "dinamismo": 0}, "entre 0 e 1"),
+        ({"populacao": 1.5, "pib_per_capita": 0, "crescimento_pop": 0, "dinamismo": -0.5}, "entre 0 e 1"),
+        ({"populacao": "0.4", "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}, "numero"),
+        ([0.4, 0.3, 0.2, 0.1], "objeto jsonb"),
+    ],
+)
+def test_pesos_invalidos_levantam_erro(indicadores, pesos, trecho):
+    with pytest.raises(psycopg.errors.InvalidParameterValue, match=trecho):
+        ranking(indicadores, p_pesos=json.dumps(pesos))
+
+
+def test_soma_dentro_da_tolerancia_passa(indicadores):
+    pesos = json_pesos(populacao=0.33333, pib_per_capita=0.33333, crescimento_pop=0.33333, dinamismo=0.00001)
+    assert len(ranking(indicadores, p_uf="MG", p_pesos=pesos)) == 3
 
 
 # --- materialização ------------------------------------------------------------------------------

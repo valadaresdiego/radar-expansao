@@ -16,6 +16,7 @@ As páginas (#25–#31) usam estas funções e não escrevem SQL próprio.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -125,13 +126,14 @@ FROM gold.fn_ranking(
          p_uf      => %(uf)s::text,
          p_regiao  => %(regiao)s::text,
          p_pop_min => %(pop_min)s::int,
-         p_pop_max => %(pop_max)s::int
+         p_pop_max => %(pop_max)s::int,
+         p_pesos   => %(pesos)s::jsonb
      ) AS r
 JOIN gold.indicadores_municipio AS i ON i.municipio_id = r.municipio_id
 ORDER BY r.posicao
 """
 
-# DEFAULTs de gold.fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text'.
+# DEFAULTs de gold.fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text, NULL::jsonb'.
 # Mesma leitura da checagem ranking_recortes_elegiveis (gold_01_bloqueantes.sql): a faixa padrão
 # existe num lugar só, a assinatura da função.
 SQL_FAIXA_PADRAO = """
@@ -139,7 +141,7 @@ SELECT split_part(d, ', ', 3)::int AS pop_min,
        split_part(d, ', ', 4)::int AS pop_max
 FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
       FROM pg_proc
-      WHERE oid = 'gold.fn_ranking(text, text, int, int, text)'::regprocedure) AS f
+      WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure) AS f
 """
 
 SQL_SEM_DADOS = """
@@ -192,19 +194,27 @@ def calcular_ranking(
     regiao: str | None = None,
     pop_min: int | None = None,
     pop_max: int | None = None,
+    pesos: Mapping[str, float] | None = None,
 ) -> pd.DataFrame:
     """Ranking do filtro da tela (spec.md §8): mesmas colunas de ``ler_ranking``.
 
     Faixa padrão (ou ``None``) → lê ``gold.ranking_expansao`` (já calculado). Outra faixa →
     chama ``gold.fn_ranking``. Os dois caminhos usam a mesma regra (a função).
+
+    ``pesos`` (``{criterio: peso 0–1}``, R11): pesos personalizados → sempre ``gold.fn_ranking`` com
+    ``p_pesos``, mesmo na faixa padrão (a tabela materializada só vale para os pesos da tabela). O JSON
+    segue como parâmetro; a função valida (4 critérios, 0–1, soma 1) e lança erro se inválido.
+    ``None`` → comportamento padrão. O cache faz o hash do conteúdo do dict.
     """
     padrao_min, padrao_max = ler_faixa_padrao()
     pop_min = padrao_min if pop_min is None else int(pop_min)
     pop_max = padrao_max if pop_max is None else int(pop_max)
-    if (pop_min, pop_max) == (padrao_min, padrao_max):
+    if pesos is None and (pop_min, pop_max) == (padrao_min, padrao_max):
         return ler_ranking(*definir_recorte(uf, regiao))
+    pesos_json = None if pesos is None else json.dumps({c: float(p) for c, p in pesos.items()}, sort_keys=True)
     return executar_consulta(
-        SQL_FN_RANKING, {"uf": uf, "regiao": regiao, "pop_min": pop_min, "pop_max": pop_max}
+        SQL_FN_RANKING,
+        {"uf": uf, "regiao": regiao, "pop_min": pop_min, "pop_max": pop_max, "pesos": pesos_json},
     )
 
 

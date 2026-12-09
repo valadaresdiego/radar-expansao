@@ -28,7 +28,8 @@ ALTER ROLE radar_app SET default_transaction_read_only = on;
 -- gold.vw_fonte_indicador_macro (11_...) é criada depois e herda o SELECT do ALTER DEFAULT PRIVILEGES abaixo.
 GRANT USAGE ON SCHEMA gold TO radar_app;
 GRANT SELECT ON ALL TABLES IN SCHEMA gold TO radar_app;
-GRANT EXECUTE ON FUNCTION gold.fn_ranking(text, text, int, int, text) TO radar_app;
+GRANT EXECUTE ON FUNCTION gold.fn_ranking(text, text, int, int, text, jsonb) TO radar_app;
+GRANT EXECUTE ON FUNCTION gold.fn_pesos_ranking(text, jsonb) TO radar_app;
 
 -- ops: página Status e banner de frescor (spec.md §8, §11).
 GRANT USAGE ON SCHEMA ops TO radar_app;

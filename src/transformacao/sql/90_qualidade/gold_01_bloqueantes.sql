@@ -27,12 +27,12 @@ contrib_divergente AS (
        OR abs(contrib_populacao + contrib_pib_pc + contrib_cresc_pop + contrib_dinamismo - score) > 0.01
        OR (contrib_populacao + contrib_pib_pc + contrib_cresc_pop + contrib_dinamismo) IS NULL
 ),
-faixa AS (  -- DEFAULTs de fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text'
+faixa AS (  -- DEFAULTs de fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text, NULL::jsonb'
     SELECT split_part(d, ', ', 3)::int AS pop_min,
            split_part(d, ', ', 4)::int AS pop_max
     FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
           FROM pg_proc
-          WHERE oid = 'gold.fn_ranking(text, text, int, int, text)'::regprocedure) AS f
+          WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure) AS f
 ),
 recortes (recorte_tipo, recorte, uf_sigla, regiao_sigla) AS (
     SELECT 'brasil', 'BR', NULL::text, NULL::text

@@ -1,6 +1,7 @@
 -- gold.fn_ranking: ÚNICO lugar da regra do ranking (spec.md §3.4, §5.3–§5.5; AGENTS.md regra 8; PRD §7, R5).
 -- gold.ranking_expansao (20_gold/02_ranking_expansao.sql) e o dashboard só chamam esta função.
--- Idempotente: CREATE OR REPLACE.
+-- Idempotente: DROP FUNCTION IF EXISTS da assinatura antiga (sem p_pesos; CREATE OR REPLACE não troca a
+-- lista de argumentos) + CREATE OR REPLACE. O GRANT EXECUTE da role radar_app está em 10_role_radar_app.sql.
 --
 -- Recorte: p_uf = sigla da UF, p_regiao = sigla da região; os dois NULL = Brasil. São dois parâmetros
 -- porque 'SE' é Sergipe (UF) e também Sudeste (região).
@@ -8,18 +9,99 @@
 -- Elegibilidade (§5.3), nesta ordem: recorte → populacao BETWEEN p_pop_min AND p_pop_max → dados_suficientes.
 -- Nota de cada critério (§5.4): percent_rank() × 100 dentro do conjunto elegível; com um único
 -- elegível o percent_rank dá 0, então vira 100.
--- Pesos: lidos de gold.pesos_ranking para p_vertical; nenhum peso escrito aqui. Vertical sem os quatro
--- critérios → nenhuma linha (não há score sem peso, e ausente não vira zero).
+-- Pesos: vêm de gold.fn_pesos_ranking(p_vertical, p_pesos); nenhum peso escrito aqui. Sem p_pesos, lê
+-- gold.pesos_ranking para p_vertical; vertical sem os quatro critérios → nenhuma linha (não há score sem
+-- peso, e ausente não vira zero).
+-- p_pesos (R11, spec.md §5.4): jsonb {"populacao":..,"pib_per_capita":..,"crescimento_pop":..,"dinamismo":..}
+-- que substitui os pesos da tabela (p_vertical deixa de importar para os pesos). Inválido → RAISE EXCEPTION
+-- (não devolve 0 linhas: um erro explícito não se confunde com "recorte sem elegíveis"). Ver fn_pesos_ranking.
 -- Arredondamento: pctl_x = round(·, 2); contrib_x = round(peso_x × pctl_x, 2); score = Σ contrib_x.
 -- O score é a soma exata das contribuições exibidas (diferença 0, a checagem da §11 tolera 0,01).
 -- Posição (§5.5): row_number() por score DESC, populacao DESC, municipio_id: mesma entrada, mesma ordem.
+
+-- Pesos efetivos do ranking: os da tabela (p_pesos NULL) ou os informados.
+-- Validação de p_pesos (qualquer falha → RAISE EXCEPTION, SQLSTATE 22023): objeto jsonb com exatamente os
+-- quatro critérios, cada um número entre 0 e 1, e |soma − 1| <= 0,0001 (tolerância = 1 casa de numeric(5,4),
+-- a precisão de gold.pesos_ranking). Os pesos NÃO são normalizados aqui: valem como foram enviados.
+DROP FUNCTION IF EXISTS gold.fn_ranking(text, text, integer, integer, text);
+
+CREATE OR REPLACE FUNCTION gold.fn_pesos_ranking(
+    p_vertical text DEFAULT 'academia',
+    p_pesos    jsonb DEFAULT NULL
+)
+RETURNS TABLE (
+    w_populacao numeric,
+    w_pib_pc    numeric,
+    w_cresc_pop numeric,
+    w_dinamismo numeric
+)
+LANGUAGE plpgsql
+STABLE
+AS $fn$
+DECLARE
+    v_criterios constant text[] := ARRAY['populacao', 'pib_per_capita', 'crescimento_pop', 'dinamismo'];
+    v_chave     text;
+    v_soma      numeric := 0;
+    v_valor     numeric;
+BEGIN
+    IF p_pesos IS NULL THEN
+        RETURN QUERY
+        SELECT max(pr.peso) FILTER (WHERE pr.criterio = 'populacao'),
+               max(pr.peso) FILTER (WHERE pr.criterio = 'pib_per_capita'),
+               max(pr.peso) FILTER (WHERE pr.criterio = 'crescimento_pop'),
+               max(pr.peso) FILTER (WHERE pr.criterio = 'dinamismo')
+        FROM gold.pesos_ranking AS pr
+        WHERE pr.vertical = p_vertical;
+        RETURN;
+    END IF;
+
+    IF jsonb_typeof(p_pesos) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'p_pesos deve ser um objeto jsonb com os criterios %', v_criterios
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+    FOR v_chave IN SELECT jsonb_object_keys(p_pesos) LOOP
+        IF NOT v_chave = ANY (v_criterios) THEN
+            RAISE EXCEPTION 'p_pesos: criterio desconhecido "%" (esperado: %)', v_chave, v_criterios
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+    END LOOP;
+    FOREACH v_chave IN ARRAY v_criterios LOOP
+        IF NOT p_pesos ? v_chave THEN
+            RAISE EXCEPTION 'p_pesos: falta o criterio "%"', v_chave
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        IF jsonb_typeof(p_pesos -> v_chave) IS DISTINCT FROM 'number' THEN
+            RAISE EXCEPTION 'p_pesos: o peso de "%" deve ser numero', v_chave
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        v_valor := (p_pesos ->> v_chave)::numeric;
+        IF v_valor < 0 OR v_valor > 1 THEN
+            RAISE EXCEPTION 'p_pesos: o peso de "%" deve estar entre 0 e 1 (veio %)', v_chave, v_valor
+                USING ERRCODE = 'invalid_parameter_value';
+        END IF;
+        v_soma := v_soma + v_valor;
+    END LOOP;
+    IF abs(v_soma - 1) > 0.0001 THEN
+        RAISE EXCEPTION 'p_pesos: os pesos devem somar 1 (somam %)', v_soma
+            USING ERRCODE = 'invalid_parameter_value';
+    END IF;
+
+    RETURN QUERY
+    SELECT (p_pesos ->> 'populacao')::numeric, (p_pesos ->> 'pib_per_capita')::numeric,
+           (p_pesos ->> 'crescimento_pop')::numeric, (p_pesos ->> 'dinamismo')::numeric;
+END
+$fn$;
+
+COMMENT ON FUNCTION gold.fn_pesos_ranking(text, jsonb) IS
+    'Pesos efetivos do ranking: gold.pesos_ranking ou p_pesos validado (4 criterios, 0..1, soma 1); spec.md §5.4';
 
 CREATE OR REPLACE FUNCTION gold.fn_ranking(
     p_uf       text DEFAULT NULL,
     p_regiao   text DEFAULT NULL,
     p_pop_min  int  DEFAULT 100000,
     p_pop_max  int  DEFAULT 500000,
-    p_vertical text DEFAULT 'academia'
+    p_vertical text DEFAULT 'academia',
+    p_pesos    jsonb DEFAULT NULL
 )
 RETURNS TABLE (
     municipio_id      char(7),
@@ -41,12 +123,7 @@ LANGUAGE sql
 STABLE
 AS $fn$
 WITH pesos AS (
-    SELECT max(pr.peso) FILTER (WHERE pr.criterio = 'populacao')       AS w_populacao,
-           max(pr.peso) FILTER (WHERE pr.criterio = 'pib_per_capita')  AS w_pib_pc,
-           max(pr.peso) FILTER (WHERE pr.criterio = 'crescimento_pop') AS w_cresc_pop,
-           max(pr.peso) FILTER (WHERE pr.criterio = 'dinamismo')       AS w_dinamismo
-    FROM gold.pesos_ranking AS pr
-    WHERE pr.vertical = p_vertical
+    SELECT * FROM gold.fn_pesos_ranking(p_vertical, p_pesos)
 ),
 elegiveis AS (
     SELECT im.municipio_id, im.nome, im.uf_sigla, im.regiao_sigla, im.populacao,
@@ -93,5 +170,5 @@ FROM pontuados AS pt
 ORDER BY pos;
 $fn$;
 
-COMMENT ON FUNCTION gold.fn_ranking(text, text, int, int, text) IS
-    'Ranking de potencial por recorte (spec.md §5.3–§5.5); única fonte da regra, pesos de gold.pesos_ranking';
+COMMENT ON FUNCTION gold.fn_ranking(text, text, int, int, text, jsonb) IS
+    'Ranking de potencial por recorte (spec.md §5.3–§5.5); única fonte da regra, pesos de gold.pesos_ranking ou p_pesos';
