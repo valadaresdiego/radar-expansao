@@ -104,6 +104,16 @@ COLUNAS_GOLD = {
         "pib_pc_uf": "numeric",
         "atualizado_em": "timestamp with time zone",
     },
+    "resumo_ia": {
+        "recorte_tipo": "text",
+        "recorte": "text",
+        "texto": "text",
+        "modelo": "text",
+        "prompt_versao": "text",
+        "entrada_hash": "text",
+        "entrada": "jsonb",
+        "gerado_em": "timestamp with time zone",
+    },
 }
 
 PRECISOES = {
@@ -135,6 +145,7 @@ PKS = {
     "contexto_macro": ["mes"],
     "termometro_sinal": ["indicador"],
     "termometro_veredito": ["data_referencia"],
+    "resumo_ia": ["recorte_tipo", "recorte"],
 }
 
 PESOS = {
@@ -151,7 +162,7 @@ def test_ddl_e_seed_rodam_duas_vezes(conn_teste):
     assert conn_teste.execute("SELECT count(*) FROM gold.pesos_ranking").fetchone()[0] == 4
 
 
-def test_gold_tem_exatamente_as_seis_tabelas(conn_teste):
+def test_gold_tem_exatamente_as_tabelas_da_spec(conn_teste):
     tabelas = {
         l[0]
         for l in conn_teste.execute(

@@ -31,6 +31,8 @@ jobs:
     timeout-minutes: 40
     env:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      # Opcional: sem o secret, o pipeline pula o resumo por IA (spec §11.1).
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       # Agendado não tem inputs: cai no padrão do workflow.
       FONTE: ${{ inputs.fonte || 'ibge' }}
       FULL: ${{ inputs.full && 'true' || 'false' }}

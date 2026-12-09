@@ -18,6 +18,8 @@ VARIAVEIS = (
     "HTTP_TIMEOUT",
     "LOG_LEVEL",
     "TEST_DB_URL",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_MODELO",
 )
 
 URL_SECRETA = "postgresql://usuario:senha-super-secreta@host.exemplo:5432/postgres"
@@ -56,6 +58,15 @@ def test_padroes_quando_nada_definido(recarregar):
     assert cfg.IBGE_PAUSA_SEGUNDOS == 0.5
     assert cfg.HTTP_TIMEOUT == 120
     assert cfg.LOG_LEVEL == "INFO"
+
+
+def test_anthropic_opcional_modelo_padrao_e_chave_so_quando_definida(recarregar, monkeypatch):
+    cfg = recarregar()
+    assert cfg.ANTHROPIC_MODELO == "claude-opus-5-5"
+    assert cfg.ler_anthropic_api_key() is None  # opcional: sem chave não é erro
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-falsa-de-teste")
+    assert cfg.ler_anthropic_api_key() == "chave-falsa-de-teste"
+    assert recarregar(ANTHROPIC_MODELO="claude-sonnet-5-5").ANTHROPIC_MODELO == "claude-sonnet-5-5"
 
 
 def test_converte_tipos(recarregar):

@@ -451,3 +451,23 @@ def test_frescor_e_execucoes(gold_sintetica):
     assert list(dados.ler_etapas(falha)["tabela"]) == ["bcb_sgs"]
     assert list(dados.ler_checagens(falha)["checagem"]) == ["regioes_5", "ufs_27"]
     assert dados.ler_tamanho_banco() > 0
+
+
+def test_resumo_ia_como_radar_app(gold_sintetica):
+    assert dados.ler_resumo_ia("uf", "MG") is None  # sem resumo: None, não erro
+    gold_sintetica.execute(
+        "INSERT INTO gold.resumo_ia (recorte_tipo, recorte, texto, modelo, prompt_versao, entrada_hash, entrada)"
+        " VALUES ('uf', 'MG', 'Texto.', 'm', '1', 'h', '{\"ranking\": [{\"nome\": \"Alfa\"}]}')"
+    )
+    st.cache_data.clear()
+    resumo = dados.ler_resumo_ia("uf", "MG")
+    assert resumo["texto"] == "Texto." and resumo["prompt_versao"] == "1"
+    assert resumo["entrada"] == {"ranking": [{"nome": "Alfa"}]} and resumo["gerado_em"] is not None
+    assert dados.ler_resumo_ia("uf", "SP") is None
+
+
+def test_resumo_ia_e_parametrizado(consultas):
+    dados.ler_resumo_ia("uf", "MG'; DROP TABLE gold.resumo_ia; --")
+    sql, params = consultas[-1]
+    assert sql == dados.SQL_RESUMO_IA and "DROP" not in sql
+    assert params == {"recorte_tipo": "uf", "recorte": "MG'; DROP TABLE gold.resumo_ia; --"}

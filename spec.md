@@ -27,6 +27,7 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | R9 | Observabilidade mínima | §3.5, §11 |
 | R10 | Segredos e configuração | §10 |
 | R13 | Mapa da UF com municípios coloridos pelo score | §2.4, §3.2 a §3.4, §4, §7, §8 (página Ranking) |
+| R15 | Resumo em linguagem natural por IA (P1) | §3.4 (`gold.resumo_ia`), §8 (Início), §11.1 |
 
 ### 0.2 Perguntas de negócio → dado gold → tela
 | # | Pergunta (resumo) | Objeto gold | Página |
@@ -44,6 +45,7 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | C3 | Expandir agora ou esperar | `gold.termometro_veredito` | Termômetro |
 | R13 | Onde ficam, no mapa, as cidades com mais potencial (mesmos filtros do ranking) | `gold.malha_municipio` + o ranking da tela (`gold.ranking_expansao` / `gold.fn_ranking()`) | Ranking |
 | R14 | Trajetória do município (população e PIB ao longo dos anos), posição em cada critério e comparação com a média da UF (PRD §9, R14) | `gold.serie_municipio`, `gold.ranking_expansao` (percentis `pctl_*`), `gold.indicadores_municipio.pib_pc_uf` | Municípios (ficha) |
+| R15 | Resumo em linguagem natural do ranking e do momento econômico (P1; não é pergunta de negócio, é o texto que explica C1–C3) | `gold.resumo_ia` | Início |
 
 ### 0.3 Mínimos obrigatórios do desafio (`Contexto.md`) → onde estão resolvidos
 | Etapa | Exigência | Onde está resolvido |
@@ -126,7 +128,7 @@ sequenceDiagram
     autonumber
     participant GHA as GitHub Actions
     participant P as src.pipeline
-    participant API as IBGE / BCB
+    participant API as IBGE / BCB / Anthropic
     participant DB as Supabase
 
     GHA->>P: cron ou workflow_dispatch (--fonte, --full)
@@ -141,6 +143,8 @@ sequenceDiagram
     P->>DB: executa sql/90_qualidade/silver_*.sql
     P->>DB: BEGIN · sql/20_gold/*.sql · checagens gold (SELECT) · COMMIT (ou ROLLBACK)
     P->>DB: INSERT ops.checagem_qualidade (checagens da gold, fora da transação)
+    P->>API: resumo por IA, 1 chamada por recorte cujo hash de entrada mudou (só se há ANTHROPIC_API_KEY; §11.1)
+    P->>DB: valida os números e grava gold.resumo_ia (fora da transação da gold; falha não muda o status)
     P->>DB: UPDATE ops.execucao (status, fim, linhas)
 ```
 
@@ -453,6 +457,21 @@ Notas de `gold.indicadores_municipio` (`20_gold/01_indicadores_municipio.sql`): 
 | atualizado_em | timestamptz | |
 
 Notas de `gold.malha_municipio`: só entram municípios que têm geometria (um município sem polígono, como o 5101837, fica de fora e o mapa não o desenha); sem malha carregada a tabela fica vazia e a página avisa. Reconstruída com `TRUNCATE` + `INSERT` na transação da gold (§1.3), com índices em `uf_sigla` e `regiao_sigla`. Não tem notas nem posição: o app junta, em pandas, a geometria com o DataFrame de ranking que já está na tela (assim o mapa segue filtros e pesos sem duplicar a regra do ranking, AGENTS.md regra 8). A etapa `gold / malha_municipio` registra `linhas_inseridas`. Tamanho medido (2026-12-09, malha completa): JSON bruto 3,6 MB; na bronze, ~1,5 MB (o Postgres comprime o `jsonb` grande em TOAST); silver e gold, ~4,7 MB cada (geometrias por município, sem compressão); **~11 MB no total por carga**, cerca de 2% do limite de 500 MB. Cada versão nova da malha acrescenta ~1,5 MB à bronze.
+
+**`gold.resumo_ia`** — resumo em linguagem natural por IA, um por recorte (PRD R15; `00_ddl/14_resumo_ia.sql`). Detalhes de geração e validação em §11.1
+| Coluna | Tipo | Nota |
+|---|---|---|
+| recorte_tipo | text | `brasil` / `regiao` / `uf` (`CHECK`) |
+| recorte | text | `BR`, sigla da região ou da UF |
+| texto | text | um parágrafo, já validado: todo número dele existe em `entrada` |
+| modelo | text | ex.: `claude-opus-5-5` |
+| prompt_versao | text | versão de `prompts/resumo_ranking.md` |
+| entrada_hash | text | sha256(entrada canônica + `prompt_versao` + `modelo`); igual ao gravado = nenhuma chamada |
+| entrada | jsonb | exatamente o que a IA recebeu (top 5, termômetro, pesos, anos) e a base da validação |
+| gerado_em | timestamptz | `now()` |
+| | | `PRIMARY KEY (recorte_tipo, recorte)` |
+
+Diferente das outras tabelas gold, **não é truncada** pelas `20_gold/*.sql`: é escrita pelo pipeline **depois** do `COMMIT` da gold e guarda o último resumo válido de cada recorte (uma falha da IA mantém o anterior). Só o pipeline escreve (role `postgres`); a `radar_app` só lê (`GRANT SELECT` explícito no arquivo, além do `ALTER DEFAULT PRIVILEGES`). Recorte sem elegíveis (ex.: DF) não tem linha: o pipeline apaga um resumo antigo desse recorte, que ficaria desatualizado.
 
 **`gold.pesos_ranking`** — pesos por vertical (prepara P2 multivertical e R11)
 | Coluna | Tipo | Nota |
@@ -792,7 +811,7 @@ Teste dos 30 segundos (Contexto, Etapa 7): o diretor de expansão abre o link e 
 
 | Página | Arquivo | Responde | Conteúdo |
 |---|---|---|---|
-| Início | `main.py` | C2, C3 | Veredito do termômetro, top 5 do recorte padrão com nota final e principal motivo, frescor dos dados |
+| Início | `main.py` | C2, C3, R15 | Veredito do termômetro, resumo por IA do recorte (com selo "Gerado por IA" e data), top 5 do recorte padrão com nota final e principal motivo, frescor dos dados |
 | Ranking | `pages/1_Ranking.py` | C1, C2, R13 | Tabela top 10 com nota de cada critério e nota final, barras empilhadas das 4 contribuições, destaque do top 5, **mapa dos municípios coloridos pela nota**, lista "sem dados suficientes", **"Como o ranking é calculado"** |
 | Mercado da UF | `pages/2_Mercado_da_UF.py` | M1–M4 | Top 10 populosos, top crescimento, top PIB pc, cidades médias acima da média da UF |
 | Municípios | `pages/3_Municipios.py` | Etapa 7 | Tabela pesquisável de `gold.indicadores_municipio` (população, PIB, PIB per capita, crescimento, cada um com o ano) e cartão do município selecionado |
@@ -812,14 +831,14 @@ Comportamentos:
 **Página Status (issue #31).** Não usa os filtros globais (só o banner de frescor). Mostra a data da última execução `sucesso`, o tamanho do banco (`pg_database_size`) contra o limite de 500 MB do Supabase free (aviso a partir de 80%), as últimas 20 execuções (início, duração, gatilho, escopo, modo e status colorido) e, para a execução escolhida (padrão: a mais recente), o que falhou (erro da execução, partições com erro e checagens reprovadas, bloqueantes em vermelho), as etapas por camada e tabela (linhas inseridas, atualizadas, descartadas, nulos por indicador) e todas as checagens gravadas em `ops.checagem_qualidade`, reprovadas e bloqueantes primeiro, sem lista fixa de nomes. Execução `parcial` ganha um aviso próprio. Lê só `ops` via `dados.py`; nunca bronze/silver.
 
 **Base comum das páginas (issue #24).**
-- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_fontes_macro()` (`{indicador: rotulo}` de `gold.vw_fonte_indicador_macro`, para a legenda de fonte do Termômetro), `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()` e `ler_malha(uf, regiao)` (geometrias de `gold.malha_municipio`, §3.4; filtros por UF e região, `None` = sem filtro).
+- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `ler_resumo_ia(recorte_tipo, recorte)` (a linha de `gold.resumo_ia` como dict, ou `None`; sempre no fim do módulo), `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_fontes_macro()` (`{indicador: rotulo}` de `gold.vw_fonte_indicador_macro`, para a legenda de fonte do Termômetro), `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()` e `ler_malha(uf, regiao)` (geometrias de `gold.malha_municipio`, §3.4; filtros por UF e região, `None` = sem filtro).
 - **Faixa padrão** = os `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`, como a checagem `ranking_recortes_elegiveis`), sem repetir os números no Python. `calcular_ranking` lê `gold.ranking_expansao` quando a faixa é a padrão e chama `gold.fn_ranking` nos demais casos; os dois caminhos devolvem as mesmas colunas (o ranking mais população, PIB per capita, crescimento e dinamismo, cada um com ano e fonte).
 - **Listas dos filtros** vêm de `gold.indicadores_municipio` (`ler_recortes`), porque o app não lê `silver.dim_*`: regiões na ordem do IBGE (1º dígito do código do município), UFs em ordem alfabética.
 - **"Sem dados suficientes"** (`ler_sem_dados`): municípios do recorte com `dados_suficientes` falso ou nulo e população na faixa. Quem não tem população entra sempre, porque sem o número não dá para dizer que está fora da faixa.
 - **`src/app/componentes.py`**: `iniciar_pagina()` desenha os filtros na sidebar e o banner e devolve `Filtros(regiao, uf, pop_min, pop_max, faixa_padrao)`; sem banco, mostra um erro genérico e para a página (o detalhe vai só para o log). Os filtros ficam em chaves próprias de `st.session_state` (`filtro_regiao`, `filtro_uf`, `filtro_pop_min`, `filtro_pop_max`), copiadas dos widgets por `on_change`, porque o Streamlit apaga o estado de widget ao trocar de página. Região inexistente ou UF fora da região voltam para "Todas"; mínimo maior que o máximo é invertido; a população é digitada em mil habitantes.
 - **Banner de frescor** (`avaliar_frescor`): base `max(finalizado_em)` das execuções `sucesso`. Em dia → legenda discreta com data e hora de Brasília; mais de 7 dias → alerta amarelo; última execução terminada (ignora `rodando`) com `falha` → aviso com a data da falha e a dos dados exibidos; nenhum `sucesso` → alerta. `parcial` não gera aviso próprio.
 - **Textos num lugar só:** `CRITERIOS` (nome, indicador e descrição dos 4 critérios, com as colunas de nota e contribuição; sem peso), `TITULOS_SINAL`, `ROTULOS_SINAL` e `CORES_VEREDITO`. Formatadores: `formatar_numero` (`1.234,5`), `formatar_percentual` (1 casa), `formatar_peso`, `formatar_moeda`, `formatar_data`, `formatar_data_hora`; ausente vira `—`, nunca zero. Legenda `legenda_fonte(fonte, ano)` → `Fonte: <fonte> · ano <ano>`.
-- **Página Início (`main.py`, issue #25):** de cima para baixo, sem clique: título, veredito do termômetro (`:cor[veredito]`, cor de `CORES_VEREDITO`) com a contagem de sinais favoráveis/desfavoráveis e os 3 sinais resumidos; "Cidades para priorizar" com o top 5 do filtro atual (padrão MG, 100 a 500 mil; o título mostra UF, região ou Brasil), cada cidade com posição, nome, população, nota final e o principal motivo (`Destaque: <nome do critério> (nota N de 100)`, do critério de maior contribuição via `identificar_criterio_principal`); linha dos pesos lida de `gold.pesos_ranking`; links para as demais páginas (`st.page_link`, ou texto com o nome do menu se a página ainda não existe). Filtro sem município mostra a mensagem de filtro vazio; sem veredito na gold, um aviso informativo; ausente aparece como `—`.
+- **Página Início (`main.py`, issue #25):** de cima para baixo, sem clique: título, veredito do termômetro (`:cor[veredito]`, cor de `CORES_VEREDITO`) com a contagem de sinais favoráveis/desfavoráveis e os 3 sinais resumidos; "Cidades para priorizar" com o top 5 do filtro atual (padrão MG, 100 a 500 mil; o título mostra UF, região ou Brasil), cada cidade com posição, nome, população, nota final e o principal motivo (`Destaque: <nome do critério> (nota N de 100)`, do critério de maior contribuição via `identificar_criterio_principal`); linha dos pesos lida de `gold.pesos_ranking`; **resumo por IA (issue #40, R15)** num quadro logo acima dos cartões, com o texto de `dados.ler_resumo_ia(recorte_tipo, recorte)` (`filtros.recorte`), o selo "Gerado por IA" e a data de geração (horário de Brasília). **Só na faixa padrão** (o resumo é calculado para ela): com outra faixa não aparece, nem há consulta. Também **não aparece** (sem aviso: é complemento) quando não há resumo no recorte, quando a tabela ainda não existe no banco ou quando as cinco cidades que o resumo recebeu (`entrada.ranking[].nome`) não são as do top 5 atual, caso de uma gold nova cuja IA falhou, para nunca mostrar um texto sobre um ranking antigo. O `$` do texto é escapado para o Markdown não abri-lo como fórmula; links para as demais páginas (`st.page_link`, ou texto com o nome do menu se a página ainda não existe). Filtro sem município mostra a mensagem de filtro vazio; sem veredito na gold, um aviso informativo; ausente aparece como `—`.
 - **Mercado da UF** (`pages/2_Mercado_da_UF.py`, M1–M4): uma leitura só, `ler_indicadores(uf, regiao)` sem faixa, e quatro blocos com título em forma de pergunta (barras horizontais plotly com valores em pt-BR, tabela recolhida e legenda "Fonte · ano" sob cada um). M1, M2 e M3 valem para todos os municípios do recorte (sem o filtro de faixa; nulos ficam de fora, nunca viram zero) e mostram os 10 maiores por `populacao`, `cagr_pop_pct` (com `janela_pop`) e `pib_per_capita` (com `ano_pib`). M4 usa a faixa de população do filtro (padrão 100–500 mil), `acima_media_uf` verdadeiro, ordenado por `pib_per_capita` (top 10; a legenda diz quantas atendem) e traça `pib_pc_uf` como linha de referência. **UF = "Todas":** o recorte passa a ser a região escolhida ou, sem região, o Brasil; os títulos mudam ("na região Sudeste", "no Brasil"), os municípios levam a sigla da UF no rótulo e, como `pib_pc_uf` é a média da UF de cada município, a linha de referência some (a coluna "Média da UF" continua na tabela). Recorte sem município: mensagem de filtro vazio; bloco sem dado: aviso no próprio bloco.
 - **Brasil por região (issue #29):** visão nacional, os filtros da sidebar não se aplicam. Um `st.radio` alterna a medida e a ordenação entre "% dos municípios" (padrão) e "Quantidade de municípios"; a frase-resposta (`st.subheader`) segue a região do topo da ordenação escolhida; barras horizontais plotly (região no topo destacada, rótulo `% (n de total)`); tabela com os mesmos números; nota do corte ("PIB per capita alto = a partir do percentil 75 nacional (R$ N em ano)", de `ler_corte_pib_pc_alto`); legenda "Fonte · ano" do PIB. Região sem município com PIB per capita mostra `—` e vai para o fim. Sem linhas na view, a página mostra um aviso próprio (não a mensagem de filtro vazio, que fala de faixa de população).
 - **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`.
@@ -851,6 +870,7 @@ Comportamentos:
 | Driver | `psycopg[binary]` 3 |
 | Transformação | SQL puro, versionado em arquivos |
 | Dashboard | `streamlit`, `pandas`, `plotly` |
+| Resumo por IA (P1) | Messages API da Anthropic por `requests` (via `src/ingestao/http.py`, sem o SDK `anthropic`: o `responses` dos testes só intercepta `requests`) |
 | Agendamento | GitHub Actions (cron) |
 | Testes | `pytest` |
 | Config | `python-dotenv` |
@@ -865,9 +885,10 @@ radar-expansao/
 ├── src/
 │   ├── pipeline.py             # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
 │   ├── config.py               # lê .env
+│   ├── resumo_ia.py            # resumo por IA: entrada da gold, hash, chamada à API, validação de números (§11.1)
 │   ├── db.py                   # conexão e helpers de ops.execucao
 │   ├── ingestao/
-│   │   ├── http.py             # sessão, retry, timeout
+│   │   ├── http.py             # sessões, retry, timeout: GET (obter_json) e POST (postar_json, APIs de IA)
 │   │   ├── particionador.py    # divisão UF × períodos e bisseção
 │   │   ├── ibge.py             # Localidades + Agregados → bronze
 │   │   ├── malha.py            # Malhas v3 (GeoJSON por UF) → bronze.ibge_malhas
@@ -892,7 +913,8 @@ radar-expansao/
 │   ├── apoio.py                # helpers compartilhados (gravar bronze/silver, dados sintéticos)
 │   ├── conftest.py             # fixtures: banco, conn_teste, cenários de silver
 │   └── test_*.py               # nenhum importa de outro test_*.py
-├── prompts/                    # (P1) resumo por IA
+├── prompts/
+│   └── resumo_ranking.md       # prompt do resumo por IA, com `versao: N` no cabeçalho (§11.1)
 ├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
 ├── pytest.ini                  # pythonpath = . e testpaths = tests
 ├── requirements.txt
@@ -926,12 +948,12 @@ docker compose down               # apaga o banco de teste
 
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.
-2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL`.
+2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `ANTHROPIC_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
 3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências (Python 3.12, cache de pip) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
    - `permissions: contents: read`; actions fixadas em tag de major (`actions/checkout@v4`, `actions/setup-python@v5`).
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
-   - `SUPABASE_DB_URL` vem de `secrets` e entra só como variável de ambiente do job. Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
+   - `SUPABASE_DB_URL` e `ANTHROPIC_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
 
@@ -956,6 +978,8 @@ Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no códi
 | `IBGE_PAUSA_SEGUNDOS` | não | `0.5` | Pausa entre chamadas |
 | `HTTP_TIMEOUT` | não | `120` | Timeout por requisição, em segundos |
 | `LOG_LEVEL` | não | `INFO` | |
+| `ANTHROPIC_API_KEY` | não | — | Chave da API da Anthropic para o resumo por IA (§11.1). **Só o pipeline** (GitHub Actions Secrets ou `.env` local); nunca vai para o app público. Sem ela, o resumo é pulado sem erro. Lida por `config.ler_anthropic_api_key()` a cada uso e nunca logada |
+| `ANTHROPIC_MODELO` | não | `claude-opus-5-5` | Modelo que escreve o resumo. Entra no hash de entrada: trocar de modelo regenera todos os resumos na execução seguinte. Precisa aceitar `output_config.effort` (Opus 4.5+, Sonnet 4.6+, Haiku 5.5) |
 | `GITHUB_EVENT_NAME` | não (definida pelo GitHub Actions) | — | `schedule` → `ops.execucao.gatilho = 'agenda'`; qualquer outro valor ou ausente → `manual` |
 | `TEST_DB_URL` | só testes | — | Banco descartável para testes de SQL. Local: `postgresql://postgres@127.0.0.1:5433/radar_teste`, o Postgres 17 do `compose.yaml` (sem senha, só em `127.0.0.1`, dados em `tmpfs`). Nunca o banco de produção |
 
@@ -976,6 +1000,8 @@ Cada execução cria um registro em `ops.execucao` e um por tabela em `ops.execu
 | `sucesso` | nenhuma falha de coleta e nenhuma checagem bloqueante falhou | 0 |
 | `parcial` | alguma partição ou série falhou na coleta, ou alguma checagem bloqueante falhou | 0 (aviso no log) |
 | `falha` | exceção não tratada: grava `erro` (`<Tipo>: <mensagem>`, até 1.000 caracteres) e relança. Se a conexão caiu, tenta gravar numa conexão nova | 1 (o Actions fica vermelho) |
+
+O resumo por IA (§11.1) roda depois do `COMMIT` da gold e **nunca** muda esse status: sem chave é pulado, e falha da API ou número reprovado só viram etapa `gold / resumo_ia` com status `falha` e a checagem `resumo_ia_numeros`, sem tirar a execução de `sucesso`. Só vale quando a gold foi reconstruída (nenhuma checagem bloqueante falhou).
 
 Checagem bloqueante da **silver** que falha → a gold **não** é reconstruída (não se monta a gold sobre uma silver ruim) e a execução fica `parcial`. O pipeline roda `90_qualidade/silver_*` logo depois da silver e consulta `ops.checagem_qualidade` (`bloqueante AND NOT passou`, camada `silver`) antes de abrir a transação da gold; a gold anterior segue no ar e a página Status mostra a checagem que reprovou. Banco fora do ar antes de abrir o registro → código 1, sem linha em `ops` (não há onde gravar).
 
@@ -998,6 +1024,7 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | `gold.indicadores_municipio` com uma linha por município e `dados_suficientes` em ≥ 99,9% | gold | não |
 | `gold.contexto_macro` sem mês faltando, com o mês corrente e com Selic no último mês | gold | não |
 | Termômetro com sinal coerente com a variação e datas dos sinais a no máximo 80 dias uma da outra | gold | não |
+| Todo número do resumo por IA existe nos dados de entrada (`resumo_ia_numeros`, §11.1) | gold | não |
 
 **Detalhes das checagens da silver** (`silver_01_bloqueantes.sql` e `silver_02_alertas.sql`, uma linha em `ops.checagem_qualidade` por checagem e execução; `detalhe` com os números ou códigos que falharam, até 500 caracteres):
 
@@ -1047,6 +1074,35 @@ Os dois limites numéricos (999 milésimos e 80 dias) ficam num único `VALUES` 
 
 Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias.
 
+### 11.1 Resumo por IA (issue #40, PRD R15)
+
+Um parágrafo por recorte que explica o ranking e o momento econômico para o diretor. O risco é a IA inventar número; por isso o texto só é publicado se **todo número dele existir nos dados de entrada**.
+
+**Onde roda.** No pipeline (`src/resumo_ia.py`, chamado por `pipeline.executar`), **depois do `COMMIT` da gold** e fora da transação dela: uma falha da IA nunca desfaz a gold. A chave da API (`ANTHROPIC_API_KEY`) só existe no pipeline; o app só lê `gold.resumo_ia` (§3.4). Só roda se a gold foi reconstruída (se uma checagem bloqueante falhou, não há gold nova para resumir).
+
+**Recortes e entrada.** Os 33 recortes da faixa padrão (Brasil, 5 regiões, 27 UFs), lidos de `gold.ranking_expansao`; nada de silver nem de bronze. A entrada de cada recorte é um JSON (`montar_entrada`): `recorte` (tipo e nome; UF pela sigla), `municipios_elegiveis`, `faixa_populacao` (em habitantes e em mil), `pesos_pct` (de `gold.pesos_ranking`), `referencia` (anos e janelas de população e PIB, de `gold.indicadores_municipio`), `ranking` (top 5: posição, nome, UF, `nota_final`, `notas` de cada critério, `contribuicoes`, e os valores brutos de população, PIB per capita, crescimento e dinamismo) e `termometro` (veredito, favoráveis, desfavoráveis, total de sinais e o `sinal` de `selic`, `ipca_12m` e `dolar`). Recorte **sem elegíveis** (DF, Centro-Oeste) não tem resumo: o termômetro já aparece no topo da página, e um resumo só dele seria repetição; um resumo antigo desse recorte é apagado.
+
+**Termômetro sem valores (desvio do pedido original).** A entrada leva só a classificação de cada sinal, não o valor, a variação nem a `regra`. O dólar muda todo dia útil; com o valor na entrada o hash mudaria a cada execução do cron do BCB e os 33 resumos seriam regenerados todo dia (cerca de US$ 0,5 por dia no Opus 5.5). Com só a classificação, o hash muda quando o ranking, o veredito ou um sinal muda. Voltar aos valores é uma constante: `resumo_ia.TERMOMETRO_COM_VALORES = True`.
+
+**Quando chama a IA.** `entrada_hash = sha256(JSON canônico da entrada + "\n" + prompt_versao + "\n" + modelo)` (chaves ordenadas, sem espaços). Igual ao gravado em `gold.resumo_ia` → nenhuma chamada. Mudar o texto do prompt sem subir a `versao:` **não** invalida o hash: suba a versão a cada mudança de prompt.
+
+**Prompt.** `prompts/resumo_ranking.md`, com o cabeçalho `versao: N` (vai para `prompt_versao`). Pede um parágrafo curto em pt-BR de 3 a 5 frases, sem inventar número, sem calcular, sem recomendação além do que os dados dizem. O corpo do arquivo é o prompt de sistema; a mensagem do usuário é a entrada em JSON.
+
+**Chamada.** `POST https://api.anthropic.com/v1/messages` por `requests`, via `http.postar_json` (AGENTS.md regra 6): sessão `criar_sessao_api` com 3 repetições e backoff em 429, 500, 502, 503, 504 e 529 (o `Retry-After` é respeitado) e timeout `HTTP_TIMEOUT`. Cabeçalhos `x-api-key` e `anthropic-version: 2023-06-01`. Corpo: `model` (`ANTHROPIC_MODELO`), `max_tokens` 8000 (o raciocínio adaptativo também conta), `system`, `messages` e `output_config.effort = "low"`; sem `temperature`/`top_p` (rejeitados pelos modelos atuais), sem `thinking` e sem prefill. Só `stop_reason = end_turn` com um bloco de texto vale; `max_tokens`, `refusal` ou resposta sem texto são falha. A chave nunca entra em log, em exceção nem em `ops`. Sem o SDK `anthropic`: ele usa `httpx` e escaparia do `responses` dos testes e da regra 6.
+
+**Validação dos números (`validar_numeros`).**
+- *Extração* (`extrair_numeros`), formato pt-BR: `1.234,5` (ponto de milhar, vírgula decimal), `12,3%`, `0,5 p.p.`, anos, ordinais (`1º`), datas `dd/mm/aaaa` (3 números); `N mil`, `N milhões` e `N bilhões` multiplicam. Sinal ignorado (`-0,75` = `0,75`). Números por extenso até `cem` valem o que representam (`cinco` = 5, e 5 tem de existir); `mil` ou `milhão` soltos, `metade`, `dobro`, `triplo` e `dezenas` nunca são aceitos; `um`/`uma` são artigos e não contam. Decimal com ponto (`12.5`) é formato inválido e sempre reprova. Nomes da entrada com número por extenso (Sete Lagoas, Três Rios) são ignorados.
+- *Permitidos* (`reunir_numeros_permitidos`): todo número da entrada (valores `int`/`float`; `bool` e `null` não contam), cada um também arredondado a 0, 1 e 2 casas (meio para cima e meio para o par: a tela usa 0 casas para população, 1 para nota e contribuição, 2 para variação e peso), e os números que aparecem dentro de textos da entrada (`Censo 2022 → 2026`, datas ISO). Nada além: soma, razão, "cerca de 300 mil" e qualquer número calculado pelo modelo reprovam.
+- *Reprovado*: uma segunda tentativa reenvia a conversa com o texto anterior e a lista de números reprovados. Se reprovar de novo, **não publica**: o resumo anterior do recorte (se houver) fica, e o recorte entra na checagem.
+- Limites conhecidos: a validação confere que o número existe, não que está ligado ao fato certo (trocar a nota de duas cidades passa); número por extenso acima de `cem` e sinal de aumento ou queda (subiu/caiu) não são conferidos. O prompt manda usar algarismos e a tela mostra o ranking ao lado do texto.
+
+**Registro em `ops` e status.**
+- Sem `ANTHROPIC_API_KEY`: passo pulado, com log `INFO`, sem erro e sem nada em `ops` (o app apenas não mostra resumo).
+- Etapa `gold / resumo_ia` em `ops.execucao_etapa`: `linhas_inseridas` = resumos gerados; `detalhe` = gerados, inalterados (hash igual) e sem elegíveis, modelo, versão do prompt, e os recortes com falha da API ou com números reprovados. Status `falha` se algum recorte falhou.
+- Checagem **não bloqueante** `resumo_ia_numeros` (camada `gold`) em `ops.checagem_qualidade`, gravada quando houve alguma validação na execução: `passou = false` com `detalhe` = `<recorte>: <números reprovados>`; sem reprovação, `passou = true`.
+- Falha da API (HTTP, timeout, resposta inválida): o recorte fica como estava; 3 falhas seguidas ou chave recusada (401/403) interrompem o restante, para não gastar 33 timeouts. **Nada disso muda o status da execução** (continua `sucesso`/`parcial` conforme a coleta e a gold) nem o código de saída: o resumo é um complemento da gold já publicada.
+
+
 ---
 
 ## 12. Testes
@@ -1068,7 +1124,8 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Integração — role `radar_app` | `SELECT` em `silver.dim_uf` (e em toda tabela bronze/silver) → *permission denied*; `gold.*`, `ops.*` e `gold.fn_ranking` → ok; nenhuma escrita nem `CREATE`; tabela nova em `gold`/`ops` já legível; DDL idempotente e sem senha | pytest contra `TEST_DB_URL` com `SET LOCAL ROLE radar_app` num savepoint (`tests/test_role_radar_app.py`) |
 | Integração — pesos personalizados | `fn_ranking(p_pesos)` com os pesos da tabela = resultado padrão; outros pesos mudam score e contribuições e Σ contrib = score; `p_pesos` vale sem a tabela; soma ≠ 1, critério faltando ou sobrando, peso negativo ou > 1, valor não numérico e não objeto levantam `invalid_parameter_value`; assinatura e `DEFAULT`s; `radar_app` executa a nova assinatura (`tests/test_ranking.py`, `tests/test_role_radar_app.py`) | pytest contra `TEST_DB_URL` |
 | App — página Ranking, pesos | `calcular_ranking(pesos)` chama a função com o JSON como parâmetro; sliders iniciam no padrão do banco e somam 100%; soma ≠ 100% bloqueia; recálculo com `p_pesos`; "Voltar ao padrão" restaura; aviso "Pesos personalizados" (`tests/test_pagina_ranking.py`, `tests/test_dados.py`) | pytest, `AppTest` |
-| App — dados e componentes | Consultas parametrizadas (valor da tela fora do texto do SQL), só `gold`/`ops`, faixa padrão → tabela e outra faixa → `fn_ranking`; todas as consultas rodando como `radar_app` sobre uma gold sintética; nenhum peso nem `bronze.`/`silver.` no código do app; formatadores pt-BR, legenda, regras do banner, estado dos filtros e `main.py` renderizado com `streamlit.testing.v1.AppTest` | pytest (`tests/test_dados.py`, `tests/test_componentes.py`); a parte de banco contra `TEST_DB_URL` |
+| App — dados e componentes | Consultas parametrizadas (valor da tela fora do texto do SQL), só `gold`/`ops`, faixa padrão → tabela e outra faixa → `fn_ranking`; todas as consultas rodando como `radar_app` sobre uma gold sintética; nenhum peso nem `bronze.`/`silver.` no código do app; formatadores pt-BR, legenda, regras do banner, estado dos filtros e `main.py` renderizado com `streamlit.testing.v1.AppTest` (inclui o resumo por IA da página Início: selo e data, ausência sem resumo, fora da faixa padrão e com top 5 diferente) | pytest (`tests/test_dados.py`, `tests/test_componentes.py`); a parte de banco contra `TEST_DB_URL` |
+| Resumo por IA (`tests/test_resumo_ia.py`) | Extração de números pt-BR (milhar, decimal, `%`, `p.p.`, anos, ordinais, datas, `N mil`, por extenso, formato inválido) e validação contra a entrada (arredondamentos permitidos, número inventado, soma, "cerca de 300 mil"); montagem da entrada a partir de uma gold sintética; hash estável (mesma entrada → sem chamada; entrada, modelo ou versão do prompt novos → chamada); cliente com `responses` e a fixture `anthropic_messages_resumo.json` (sucesso, 429 e 529 com retry, 5xx e timeout sem derrubar, 401, `max_tokens`/`refusal`, chave fora das mensagens); número inventado → não publica, mantém o anterior e grava `resumo_ia_numeros`; sem chave → pula; falha da API não muda o status da execução; a gold não trunca `gold.resumo_ia`; a `radar_app` lê e não escreve. A fixture foi **montada a partir da documentação da Messages API** (não havia chave para gravar uma resposta real); troque por uma real quando houver | pytest + `responses`, banco em `TEST_DB_URL` |
 | Conferência manual (PRD §12) | Top 10 mais populosos de MG e Selic atual iguais aos sites do IBGE e do BCB | checklist na entrega |
 
 ---
@@ -1104,6 +1161,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Alerta de frescor > 7 dias no dashboard; reativar o workflow |
 | App do Streamlit Community Cloud hiberna sem acessos | Primeiro acesso demora e mostra a tela de "acordar o app" | Abrir o link antes de qualquer apresentação; a hibernação não afeta os dados |
 | IBGE muda a tabela do IPCA (nova estrutura de pesos, como a 7060 substituiu a anterior em 2020) | IPCA para de atualizar | Checagem não bloqueante de mês faltando (§11); conferir `/metadados` na carga completa |
+| IA inventa número no resumo (R15) | Diretor decide com dado falso | Validação automática de todo número contra a entrada; reprovado não é publicado (§11.1); a tela mostra o ranking ao lado do texto |
 | Limite de 500 MB do Supabase free | Bronze cresce | Dedup por hash; carga completa do IBGE ≈ 10 MB; a malha (qualidade mínima) soma ~11 MB nas três camadas (§3.4); monitorar o tamanho na página de Status |
 
 ---

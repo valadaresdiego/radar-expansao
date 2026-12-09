@@ -21,6 +21,10 @@ coleta de um indicador quebra, só ele é desfeito. A gold e as checagens dela r
 transação só (``reconstruir_gold``). Se quem chama já abriu uma transação (os testes), os
 blocos viram savepoints.
 
+Depois do COMMIT da gold, ``resumo_ia.executar`` gera o resumo por IA de cada recorte (PRD R15, spec.md
+§11.1). Fica fora da transação e nunca muda o status da execução: sem ``ANTHROPIC_API_KEY`` é pulado;
+falha da API ou números reprovados viram etapa ``gold / resumo_ia`` e checagem em ``ops``.
+
 Carga incremental (spec.md §7): sem ``--full`` cada coletor parte do watermark da silver (BCB:
 ``max(data)`` menos 10 dias; IBGE: períodos novos mais o último já carregado, via ``/periodos``).
 Sem dado novo nenhuma chamada de dados é feita, mas silver, qualidade e gold rodam do mesmo
@@ -43,7 +47,7 @@ from dataclasses import dataclass
 import psycopg
 import requests
 
-from src import config, db
+from src import config, db, resumo_ia
 from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import ErroColeta, criar_sessao
 from src.transformacao import runner
@@ -385,6 +389,8 @@ def executar(
         if fonte in ("bcb", "todas"):
             falhas += coletar_bcb(conn, execucao_id, sessao, incremental=not full)
         checagem_falhou = executar_transformacao(conn, execucao_id)
+        if not checagem_falhou:  # gold nova e já confirmada; resumo_ia.executar nunca levanta (spec.md §11.1)
+            resumo_ia.executar(conn, execucao_id)
         status = "parcial" if falhas or checagem_falhou else "sucesso"
         db.finalizar_execucao(conn, execucao_id, status)
     except Exception as erro:

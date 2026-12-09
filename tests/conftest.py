@@ -178,3 +178,9 @@ def sem_pastas_sql(monkeypatch, tmp_path):
     """``sql/`` vazio: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
     monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def sem_chave_anthropic(monkeypatch):
+    """Nenhum teste chama a IA por acidente: o pipeline pula o resumo sem ``ANTHROPIC_API_KEY`` (spec.md §11.1)."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
