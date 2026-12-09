@@ -6,6 +6,10 @@ Top 10 do filtro com a nota de cada critério, barras empilhadas das contribuiç
 Cada bloco é uma função ``renderizar_*``: as issues #36 (pesos ajustáveis), #37 (CSV) e #38 (mapa)
 acrescentam blocos chamados no fim do arquivo. Nenhum peso nem a regra do ranking ficam aqui: os
 números vêm de ``dados.ler_pesos()`` (``gold.pesos_ranking``) e das colunas de ``gold.fn_ranking``.
+
+Pesos ajustáveis (#36, PRD R11): 4 sliders em %, que precisam somar 100%. Soma diferente de 100% é
+bloqueada com mensagem e o ranking segue com os últimos pesos válidos (não normaliza). O recálculo é
+``gold.fn_ranking(p_pesos => ...)`` via ``dados.calcular_ranking(pesos=...)``; o padrão vem do banco.
 """
 
 import pandas as pd
@@ -222,6 +226,103 @@ def renderizar_como_calculado(pesos: pd.DataFrame, filtros: componentes.Filtros)
     )
 
 
+# --- Ajuste de pesos (R11) ---------------------------------------------------------------------
+
+# Chaves persistentes do session_state (sem widget, para o Streamlit não apagá-las ao trocar de página).
+CHAVE_PESOS_RASCUNHO = "ranking_pesos_rascunho_pct"  # o que os sliders mostram: {criterio: % }
+CHAVE_PESOS_VALIDOS = "ranking_pesos_validos_pct"  # últimos pesos que somavam 100%: {criterio: %}
+TOLERANCIA_PCT = 0.01  # soma e comparação com o padrão, em pontos percentuais
+
+
+def chave_slider(criterio: str) -> str:
+    return f"_widget_ranking_peso_{criterio}"
+
+
+def montar_pesos_pct(pesos: pd.DataFrame) -> dict[str, float]:
+    """Pesos de ``gold.pesos_ranking`` em % (0–100), na ordem de ``CRITERIOS``."""
+    por_criterio = montar_pesos(pesos)
+    return {c: round(por_criterio[c] * 100, 4) for c in CRITERIOS if c in por_criterio}
+
+
+def soma_valida(pesos_pct: dict[str, float]) -> bool:
+    return abs(sum(pesos_pct.values()) - 100) <= TOLERANCIA_PCT
+
+
+def eh_padrao(pesos_pct: dict[str, float], padrao_pct: dict[str, float]) -> bool:
+    return all(abs(pesos_pct[c] - padrao_pct[c]) <= TOLERANCIA_PCT for c in padrao_pct)
+
+
+def pesos_para_banco(pesos_pct: dict[str, float]) -> dict[str, float]:
+    """% → fração 0–1 no formato de ``p_pesos`` de ``gold.fn_ranking``."""
+    return {c: round(p / 100, 4) for c, p in pesos_pct.items()}
+
+
+def inicializar_pesos(estado, padrao_pct: dict[str, float]) -> None:
+    """Primeira visita (ou depois de "Voltar ao padrão"): rascunho e válidos = padrão do banco."""
+    if set(estado.get(CHAVE_PESOS_RASCUNHO) or {}) != set(padrao_pct):
+        estado[CHAVE_PESOS_RASCUNHO] = dict(padrao_pct)
+    if set(estado.get(CHAVE_PESOS_VALIDOS) or {}) != set(padrao_pct):
+        estado[CHAVE_PESOS_VALIDOS] = dict(padrao_pct)
+
+
+def restaurar_pesos(estado, padrao_pct: dict[str, float]) -> None:
+    estado[CHAVE_PESOS_RASCUNHO] = dict(padrao_pct)
+    estado[CHAVE_PESOS_VALIDOS] = dict(padrao_pct)
+
+
+def guardar_slider(criterio: str) -> None:
+    """Callback dos sliders: atualiza o rascunho e, se somar 100%, também os pesos válidos."""
+    estado = st.session_state
+    estado[CHAVE_PESOS_RASCUNHO] = {**estado[CHAVE_PESOS_RASCUNHO], criterio: float(estado[chave_slider(criterio)])}
+    if soma_valida(estado[CHAVE_PESOS_RASCUNHO]):
+        estado[CHAVE_PESOS_VALIDOS] = dict(estado[CHAVE_PESOS_RASCUNHO])
+
+
+def renderizar_ajuste_pesos(pesos: pd.DataFrame) -> dict[str, float] | None:
+    """Sliders de peso (em %) num expander. Devolve os pesos em uso (fração 0–1) ou ``None`` se são os padrão.
+
+    O padrão vem de ``gold.pesos_ranking`` (``pesos``); nada fixo aqui. Soma ≠ 100% → mensagem e o
+    ranking continua com os últimos pesos válidos.
+    """
+    padrao_pct = montar_pesos_pct(pesos)
+    if not padrao_pct:
+        return None  # sem pesos no banco: o bloco "Como o ranking é calculado" já avisa
+    estado = st.session_state
+    inicializar_pesos(estado, padrao_pct)
+    rascunho, validos = estado[CHAVE_PESOS_RASCUNHO], estado[CHAVE_PESOS_VALIDOS]
+    personalizado = not eh_padrao(validos, padrao_pct)
+
+    with st.expander("Ajustar pesos", expanded=personalizado or not soma_valida(rascunho)):
+        st.caption(
+            "Teste outros pesos para os quatro critérios. Eles precisam somar 100%; o ranking, o gráfico e "
+            "a explicação abaixo são recalculados na hora."
+        )
+        for criterio, info in CRITERIOS.items():
+            estado[chave_slider(criterio)] = rascunho[criterio]  # o widget recebe o valor persistente
+            st.slider(
+                info.nome, min_value=0.0, max_value=100.0, step=1.0, format="%g%%",
+                key=chave_slider(criterio), on_change=guardar_slider, args=(criterio,),
+            )
+        soma = sum(rascunho.values())
+        if soma_valida(rascunho):
+            st.caption(f"Soma dos pesos: {formatar_peso(soma / 100)}")
+        else:
+            st.error(
+                f"Os pesos somam {formatar_peso(soma / 100)}, e precisam somar 100%. Enquanto isso, o ranking "
+                "continua com os últimos pesos válidos."
+            )
+        st.button("Voltar ao padrão", on_click=restaurar_pesos, args=(estado, padrao_pct))
+
+    if not personalizado:
+        return None
+    padrao_texto = " · ".join(f"{CRITERIOS[c].nome} {formatar_peso(p / 100)}" for c, p in padrao_pct.items())
+    st.warning(
+        "**Pesos personalizados.** Este ranking não usa os pesos padrão do projeto "
+        f"({padrao_texto}). Use \"Voltar ao padrão\" para restaurá-los."
+    )
+    return pesos_para_banco(validos)
+
+
 # --- Página ------------------------------------------------------------------------------------
 
 st.set_page_config(page_title="Ranking · Radar Expansão", layout="wide")
@@ -230,9 +331,12 @@ filtros = componentes.iniciar_pagina()
 st.title("Ranking de expansão")
 st.caption("Quais cidades abrir primeiro e por quê.")
 
-ranking = dados.calcular_ranking(filtros.uf, filtros.regiao, filtros.pop_min, filtros.pop_max)
-sem_dados = dados.ler_sem_dados(filtros.uf, filtros.regiao, filtros.pop_min, filtros.pop_max)
 pesos = dados.ler_pesos()
+pesos_personalizados = renderizar_ajuste_pesos(pesos)
+if pesos_personalizados:  # o bloco "Como o ranking é calculado" reflete os pesos em uso
+    pesos = pd.DataFrame({"criterio": list(pesos_personalizados), "peso": list(pesos_personalizados.values())})
+ranking = dados.calcular_ranking(filtros.uf, filtros.regiao, filtros.pop_min, filtros.pop_max, pesos_personalizados)
+sem_dados = dados.ler_sem_dados(filtros.uf, filtros.regiao, filtros.pop_min, filtros.pop_max)
 
 if ranking.empty:
     componentes.renderizar_filtro_vazio()

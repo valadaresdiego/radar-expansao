@@ -7,6 +7,7 @@ Duas partes:
   transação desfeita no fim.
 """
 
+import json
 import re
 import uuid
 from contextlib import contextmanager
@@ -116,8 +117,26 @@ def test_calcular_ranking_outra_faixa_chama_fn_ranking(consultas):
     dados.calcular_ranking("MG", None, 50000, 900000)
     assert consultas[-1] == (
         dados.SQL_FN_RANKING,
-        {"uf": "MG", "regiao": None, "pop_min": 50000, "pop_max": 900000},
+        {"uf": "MG", "regiao": None, "pop_min": 50000, "pop_max": 900000, "pesos": None},
     )
+
+
+def test_calcular_ranking_com_pesos_chama_fn_ranking_com_json_como_parametro(consultas):
+    pesos = {"populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}
+    dados.calcular_ranking("MG", None, 100000, 500000, pesos)  # faixa padrão, mas com pesos
+    sql, params = consultas[-1]
+    assert sql == dados.SQL_FN_RANKING
+    assert json.loads(params["pesos"]) == pesos
+    assert "0.4" not in sql and "{" not in sql  # o valor vai por parâmetro, não no texto do SQL
+    assert "p_pesos   => %(pesos)s::jsonb" in sql
+
+
+def test_calcular_ranking_pesos_usa_o_cache(consultas):
+    pesos = {"populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}
+    dados.calcular_ranking("MG", None, None, None, pesos)
+    antes = len(consultas)
+    dados.calcular_ranking("MG", None, None, None, dict(pesos))
+    assert len(consultas) == antes
 
 
 def test_ranking_e_fn_ranking_tem_as_mesmas_colunas():
@@ -296,6 +315,12 @@ def test_ranking_faixa_padrao(gold_sintetica):
     soma = ranking[["contrib_populacao", "contrib_pib_pc", "contrib_cresc_pop", "contrib_dinamismo"]].sum(axis=1)
     assert (abs(soma - ranking["score"]) <= 0.01).all()
     assert ranking.at[0, "fonte_pib"] == "IBGE, tabela 5938, PIB 2023"
+
+
+def test_ranking_com_pesos_da_tabela_igual_ao_padrao(gold_sintetica):
+    padrao = dados.calcular_ranking("MG", "SE", 100000, 500000)
+    pesos = {r.criterio: float(r.peso) for r in dados.ler_pesos().itertuples()}
+    pd.testing.assert_frame_equal(dados.calcular_ranking("MG", "SE", 100000, 500000, pesos), padrao)
 
 
 def test_ranking_outra_faixa_igual_a_fn_ranking(gold_sintetica):

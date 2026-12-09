@@ -83,6 +83,14 @@ def test_executa_fn_ranking(conn_teste):
     assert isinstance(linhas, list)
 
 
+def test_executa_fn_ranking_com_pesos(conn_teste):
+    pesos = '{"populacao": 0.4, "pib_per_capita": 0.3, "crescimento_pop": 0.2, "dinamismo": 0.1}'
+    linhas = consultar_como_radar_app(
+        conn_teste, f"SELECT * FROM gold.fn_ranking(p_uf => 'MG', p_pesos => '{pesos}'::jsonb)"
+    )
+    assert isinstance(linhas, list)
+
+
 @pytest.mark.parametrize(
     "comando",
     [
