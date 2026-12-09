@@ -200,6 +200,37 @@ def formatar_faixa_populacao(pop_min: int, pop_max: int) -> str:
     return f"{formatar_numero(pop_min / 1000)} mil a {formatar_numero(pop_max / 1000)} mil habitantes"
 
 
+def _area_com_sinal(anel: list) -> float:
+    """Fórmula do laço em (lon, lat): > 0 anti-horário, < 0 horário."""
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(anel, anel[1:])) / 2
+
+
+def _orientar_poligono(poligono: list) -> list:
+    """Anel externo (o primeiro) horário; buracos anti-horários."""
+    return [
+        anel if (_area_com_sinal(anel) < 0) == (i == 0) else anel[::-1]
+        for i, anel in enumerate(poligono)
+    ]
+
+
+def orientar_geometria_d3(geometria: dict) -> dict:
+    """Cópia de um ``Polygon``/``MultiPolygon`` GeoJSON na convenção de anéis do d3-geo (issue #105).
+
+    O IBGE entrega RFC 7946 (anel externo anti-horário). O ``go.Choropleth`` do Plotly desenha com
+    o d3-geo, que quer o externo **horário**: com o anti-horário, cada município vira "o globo inteiro
+    menos o município" e pinta o mapa todo. Idempotente; não altera a geometria recebida (que pode
+    estar no cache do ``st.cache_data``). Outros tipos voltam como vieram.
+    """
+    if geometria.get("type") == "Polygon":
+        return {"type": "Polygon", "coordinates": _orientar_poligono(geometria["coordinates"])}
+    if geometria.get("type") == "MultiPolygon":
+        return {
+            "type": "MultiPolygon",
+            "coordinates": [_orientar_poligono(p) for p in geometria["coordinates"]],
+        }
+    return geometria
+
+
 def legenda_fonte(fonte: str | None, ano=None) -> str:
     """Legenda "Fonte · ano" de um indicador (R7): ``"Fonte: IBGE, tabela 5938, PIB 2023 · ano 2023"``."""
     partes = [f"Fonte: {fonte}" if fonte else "Fonte não informada"]
