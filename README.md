@@ -1,5 +1,9 @@
 # Radar Expansão
 
+**Dashboard público:** https://expansion-radar.streamlit.app/
+
+> Se o app estiver hibernando (Streamlit Community Cloud, sem acessos recentes), clique em "Yes, get this app back up!" e aguarde cerca de um minuto. Os dados não são afetados.
+
 Projeto da pós-graduação em Engenharia de Dados e IA.
 
 ## Estrutura
