@@ -178,6 +178,19 @@ COLUNAS_CRITERIO = {
     "crescimento_pop": "cresc_pop",
     "dinamismo": "dinamismo",
 }
+# Nome de tela de cada critério (o mesmo de src/app/componentes.py::CRITERIOS, conferido em teste). Fica
+# aqui, e não importado do app, para o pipeline não depender do Streamlit (issue #81).
+NOMES_CRITERIO = {
+    "populacao": "Tamanho de mercado",
+    "pib_per_capita": "Poder de compra",
+    "crescimento_pop": "Crescimento populacional",
+    "dinamismo": "Dinamismo econômico",
+}
+# Casas decimais da tela (spec §8): nota e percentuais com 1 casa, reais sem centavos. A IA recebe os
+# números já como a tela mostra; assim ela não copia "19,7499 %" e a validação compara o que se vê.
+CASAS_NOTA = 1
+CASAS_PERCENTUAL = 1
+CASAS_REAIS = 0
 
 
 def _consultar(conn: psycopg.Connection, sql: str, params: dict | None = None) -> list[dict]:
@@ -196,6 +209,24 @@ def _numero(valor, casas: int | None = None):
     if casas is not None:
         decimal = decimal.quantize(Decimal(1).scaleb(-casas), rounding=ROUND_HALF_UP)
     return float(decimal)
+
+
+def _inteiro(valor):
+    """``45123.0`` → ``45123`` (reais sem centavos, como a tela); ausente continua ``None``."""
+    return None if valor is None else int(valor)
+
+
+def identificar_destaque(linha: dict) -> str | None:
+    """Nome de tela do critério de maior contribuição: a mesma regra do "principal motivo" do app
+    (``componentes.identificar_criterio_principal``: empate fica com o primeiro na ordem dos critérios)."""
+    melhor, maior = None, None
+    for chave, coluna in COLUNAS_CRITERIO.items():
+        valor = linha.get(f"contrib_{coluna}")
+        if valor is None:
+            continue
+        if maior is None or valor > maior:
+            melhor, maior = chave, valor
+    return NOMES_CRITERIO[melhor] if melhor else None
 
 
 def listar_recortes(conn: psycopg.Connection) -> list[tuple[str, str]]:
@@ -245,8 +276,9 @@ def montar_entrada(conn: psycopg.Connection, recorte_tipo: str, recorte: str) ->
     else:
         nome = recorte  # sigla da UF: a gold não guarda o nome da UF
     pesos = {
-        linha["criterio"]: _numero(Decimal(linha["peso"]) * 100, 2)
+        NOMES_CRITERIO[linha["criterio"]]: _numero(Decimal(linha["peso"]) * 100, 2)
         for linha in _consultar(conn, SQL_PESOS, {"vertical": VERTICAL})
+        if linha["criterio"] in NOMES_CRITERIO
     }
     ranking = []
     for linha in top:
@@ -255,15 +287,15 @@ def montar_entrada(conn: psycopg.Connection, recorte_tipo: str, recorte: str) ->
                 "posicao": linha["posicao"],
                 "nome": linha["nome"],
                 "uf": linha["uf_sigla"],
-                "nota_final": _numero(linha["score"]),
-                "notas": {c: _numero(linha[f"pctl_{col}"]) for c, col in COLUNAS_CRITERIO.items()},
-                "contribuicoes": {c: _numero(linha[f"contrib_{col}"]) for c, col in COLUNAS_CRITERIO.items()},
-                "indicadores": {
-                    "populacao": linha["populacao"],
-                    "pib_per_capita_reais": _numero(linha["pib_per_capita"]),
-                    "cresc_populacao_pct_ao_ano": _numero(linha["cagr_pop_pct"]),
-                    "cresc_real_pib_pc_pct": _numero(linha["cresc_real_pib_pc_pct"]),
+                "nota_final": _numero(linha["score"], CASAS_NOTA),
+                "destaque": identificar_destaque(linha),
+                "notas_por_criterio": {
+                    NOMES_CRITERIO[c]: _numero(linha[f"pctl_{col}"], CASAS_NOTA) for c, col in COLUNAS_CRITERIO.items()
                 },
+                "populacao_habitantes": linha["populacao"],
+                "pib_per_capita_reais": _inteiro(_numero(linha["pib_per_capita"], CASAS_REAIS)),
+                "crescimento_populacional_pct_ao_ano": _numero(linha["cagr_pop_pct"], CASAS_PERCENTUAL),
+                "crescimento_real_pib_per_capita_pct_ao_ano": _numero(linha["cresc_real_pib_pc_pct"], CASAS_PERCENTUAL),
             }
         )
     return {
@@ -564,7 +596,7 @@ def solicitar_resumo(
 SQL_HASH_ATUAL = "SELECT entrada_hash FROM gold.resumo_ia WHERE recorte_tipo = %s AND recorte = %s"
 SQL_GRAVAR = """
 INSERT INTO gold.resumo_ia (recorte_tipo, recorte, texto, modelo, prompt_versao, entrada_hash, entrada, gerado_em)
-VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, now())
+VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, clock_timestamp())  -- now() seria o início da transação do passo
 ON CONFLICT (recorte_tipo, recorte) DO UPDATE SET
     texto = EXCLUDED.texto, modelo = EXCLUDED.modelo, prompt_versao = EXCLUDED.prompt_versao,
     entrada_hash = EXCLUDED.entrada_hash, entrada = EXCLUDED.entrada, gerado_em = EXCLUDED.gerado_em
