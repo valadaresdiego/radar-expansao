@@ -9,7 +9,7 @@ Fluxo por recorte (Brasil, 5 regiões, 27 UFs, faixa padrão):
 1. ``montar_entrada`` junta, da gold, o top 5, o termômetro, os pesos e os anos de referência.
 2. ``calcular_entrada_hash`` = sha256(entrada canônica + versão do prompt + modelo). Hash igual ao
    gravado → nenhuma chamada (o cron do BCB roda todo dia útil e quase nunca muda o ranking).
-3. ``solicitar_resumo`` chama a Messages API por ``requests`` via ``src/ingestao/http.py``.
+3. ``solicitar_resumo`` chama a API do Groq (compatível com OpenAI) via ``src/ingestao/http.py``.
 4. ``validar_numeros``: todo número do texto tem de existir na entrada (regras abaixo). Reprovado,
    uma segunda tentativa avisa o modelo; reprovado de novo, o resumo anterior (se houver) fica.
 5. Aprovado → upsert em ``gold.resumo_ia``.
@@ -34,6 +34,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal
 from pathlib import Path
@@ -52,15 +53,20 @@ log = logging.getLogger(__name__)
 PASTA_PROMPTS = config.RAIZ_PROJETO / "prompts"
 ARQUIVO_PROMPT = PASTA_PROMPTS / "resumo_ranking.md"
 
-API_URL = "https://api.anthropic.com/v1/messages"
-API_VERSAO = "2023-06-01"
-MAX_TOKENS = 8000  # o pensamento adaptativo também conta; o texto em si tem ~150 tokens
-ESFORCO = "low"  # output_config.effort: parágrafo curto sobre dados já prontos
+API_URL = "https://api.groq.com/openai/v1/chat/completions"
+# O raciocínio dos gpt-oss conta em max_completion_tokens; o texto em si tem ~150 tokens.
+MAX_COMPLETION_TOKENS = 2048
+ESFORCO = "low"  # reasoning_effort (gpt-oss: low/medium/high): parágrafo curto sobre dados já prontos
 TOP_N = 5
 VERTICAL = "academia"
 TENTATIVAS_GERACAO = 2  # a 2ª leva a lista de números reprovados
 MAX_FALHAS_API_SEGUIDAS = 3  # chave inválida, API fora do ar: para de insistir nos outros recortes
 STATUS_CHAVE_INVALIDA = (401, 403)
+# 429 do Groq: limite por minuto (TPM/RPM) passa com espera; cota diária (TPD/RPD) só amanhã.
+TENTATIVAS_429 = 4  # tentativas por chamada; cada espera segue o Retry-After
+ESPERA_429_PADRAO = 20.0  # s, se o 429 vier sem Retry-After
+ESPERA_429_MAXIMA = 120.0  # s: Retry-After maior que isso não é limite por minuto; desiste
+MARCAS_COTA_DIARIA = ("per day", "(tpd)", "(rpd)")
 # Termômetro com valor e variação muda todo dia útil (o dólar), o que refaria os 33 resumos por dia.
 # Só os sinais (favorável/neutro/desfavorável) e o veredito mudam raramente. spec.md §11.1.
 TERMOMETRO_COM_VALORES = False
@@ -70,7 +76,15 @@ TABELA_ETAPA = "resumo_ia"
 
 
 class ErroResumo(Exception):
-    """Resposta da API sem um texto utilizável (``stop_reason`` inesperado, sem bloco de texto)."""
+    """Resposta da API sem um texto utilizável (``finish_reason`` inesperado, conteúdo vazio)."""
+
+
+class ErroCotaDiaria(ErroResumo):
+    """429 por cota diária (tokens ou requisições por dia) esgotada: insistir hoje não adianta."""
+
+
+class ErroTempoEsgotado(ErroResumo):
+    """A espera de um 429 passaria do teto de tempo do passo: o recorte fica para a próxima execução."""
 
 
 @dataclass(frozen=True)
@@ -84,6 +98,8 @@ class ResultadoResumos:
     gerados: int = 0
     inalterados: int = 0
     sem_elegiveis: int = 0
+    adiados: int = 0  # recortes que pedem chamada, mas ficaram para a próxima execução (teto de tempo)
+    teto_atingido: bool = False
     falhas_api: dict[str, str] = field(default_factory=dict)  # recorte → mensagem
     falhas_validacao: dict[str, list[str]] = field(default_factory=dict)  # recorte → números reprovados
     validados: int = 0  # recortes que passaram pela validação (aprovados + reprovados)
@@ -429,16 +445,18 @@ def validar_numeros(texto: str, entrada: dict) -> list[str]:
     return estranhos
 
 
-# --- Cliente da Messages API -----------------------------------------------------------------
+# --- Cliente da API do Groq (compatível com OpenAI) ---------------------------------------------
 
 
 def montar_corpo(entrada: dict, prompt: Prompt, modelo: str, anterior: tuple[str, list[str]] | None = None) -> dict:
-    """Corpo do ``POST /v1/messages``. ``anterior`` = (texto reprovado, números estranhos) na 2ª tentativa.
+    """Corpo do ``POST /openai/v1/chat/completions``. ``anterior`` = (texto reprovado, números estranhos).
 
-    Sem ``thinking`` (nos modelos atuais ele já roda adaptativo), sem ``temperature``/``top_p`` (400 nos
-    modelos novos) e sem prefill. ``output_config.effort`` baixo: é um parágrafo sobre dados prontos.
+    ``reasoning_effort: low`` e ``include_reasoning: false`` (os ``openai/gpt-oss-*`` não aceitam
+    ``reasoning_format``; docs: console.groq.com/docs/reasoning): o raciocínio não vem na resposta, só o
+    parágrafo. Sem ``temperature``: o padrão do modelo basta e a validação de números pega o resto.
     """
     mensagens = [
+        {"role": "system", "content": prompt.texto},
         {"role": "user", "content": "Dados do recorte (JSON):\n" + serializar_entrada(entrada)},
     ]
     if anterior is not None:
@@ -456,23 +474,42 @@ def montar_corpo(entrada: dict, prompt: Prompt, modelo: str, anterior: tuple[str
         ]
     return {
         "model": modelo,
-        "max_tokens": MAX_TOKENS,
-        "system": prompt.texto,
-        "output_config": {"effort": ESFORCO},
         "messages": mensagens,
+        "max_completion_tokens": MAX_COMPLETION_TOKENS,
+        "reasoning_effort": ESFORCO,
+        "include_reasoning": False,
     }
 
 
+_RACIOCINIO = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+
+
 def extrair_texto(resposta: dict) -> str:
-    """Texto da resposta da Messages API; ``ErroResumo`` se foi cortada, recusada ou veio vazia."""
-    parada = resposta.get("stop_reason")
-    if parada != "end_turn":
-        raise ErroResumo(f"stop_reason={parada!r} (esperado 'end_turn')")
-    blocos = resposta.get("content") or []
-    texto = "".join(b.get("text", "") for b in blocos if b.get("type") == "text").strip()
+    """Texto de ``choices[0].message.content``; ``ErroResumo`` se foi cortado, filtrado ou veio vazio.
+
+    Blocos ``<think>...</think>`` (modelos que devolvem o raciocínio no conteúdo) são descartados: só o
+    parágrafo final é usado. ``<think>`` sem fechamento = resposta cortada no meio do raciocínio.
+    """
+    escolhas = resposta.get("choices") or []
+    if not escolhas:
+        raise ErroResumo("resposta sem choices")
+    escolha = escolhas[0]
+    parada = escolha.get("finish_reason")
+    if parada != "stop":
+        raise ErroResumo(f"finish_reason={parada!r} (esperado 'stop')")
+    conteudo = (escolha.get("message") or {}).get("content") or ""
+    texto = _RACIOCINIO.sub("", conteudo)
+    if "<think>" in texto.lower():
+        raise ErroResumo("raciocínio sem fechamento no conteúdo")
+    texto = texto.strip()
     if not texto:
-        raise ErroResumo("resposta sem bloco de texto")
+        raise ErroResumo("resposta sem texto")
     return texto
+
+
+def _eh_cota_diaria(mensagem: str) -> bool:
+    minuscula = mensagem.lower()
+    return any(marca in minuscula for marca in MARCAS_COTA_DIARIA)
 
 
 def solicitar_resumo(
@@ -483,18 +520,41 @@ def solicitar_resumo(
     *,
     sessao: requests.Session | None = None,
     anterior: tuple[str, list[str]] | None = None,
+    dormir: Callable[[float], None] | None = None,
+    relogio: Callable[[], float] = time.monotonic,
+    prazo: float | None = None,
 ) -> str:
-    """Uma chamada à Messages API (retry em 429/5xx/529 pelo ``http.py``). Falha → ``ErroColeta``/``ErroResumo``."""
-    resposta = http.postar_json(
-        API_URL,
-        montar_corpo(entrada, prompt, modelo, anterior),
-        headers={"x-api-key": chave, "anthropic-version": API_VERSAO},
-        sessao=sessao or http.criar_sessao_api(),
-    )
+    """Uma chamada ao Groq. 5xx/529: retry do ``http.py``. 429: espera o ``Retry-After`` e repete.
+
+    O 429 é tratado aqui (sessão com ``repetir_429=False``): o limite por minuto (TPM/RPM) passa com a
+    espera; a cota diária levanta ``ErroCotaDiaria``; uma espera que passaria do ``prazo`` (instante de
+    ``relogio``) levanta ``ErroTempoEsgotado``. Falha → ``ErroColeta``/``ErroResumo``.
+    """
+    dormir = dormir or time.sleep
+    sessao = sessao or http.criar_sessao_api(repetir_429=False)
+    corpo = montar_corpo(entrada, prompt, modelo, anterior)
+    for tentativa in range(1, TENTATIVAS_429 + 1):
+        try:
+            resposta = http.postar_json(
+                API_URL, corpo, headers={"Authorization": f"Bearer {chave}"}, sessao=sessao
+            )
+            break
+        except ErroColeta as erro:
+            if erro.status != 429:
+                raise
+            if _eh_cota_diaria(erro.mensagem):
+                raise ErroCotaDiaria(f"cota diária do Groq esgotada: {erro.mensagem}"[:300]) from erro
+            espera = ESPERA_429_PADRAO if erro.retry_after is None else erro.retry_after
+            if tentativa == TENTATIVAS_429 or espera > ESPERA_429_MAXIMA:
+                raise
+            if prazo is not None and relogio() + espera >= prazo:
+                raise ErroTempoEsgotado(f"espera de {espera:.0f} s do 429 passa do teto de tempo") from erro
+            log.warning("Resumo IA: 429 do Groq, esperando %.0f s (tentativa %s/%s)", espera, tentativa, TENTATIVAS_429)
+            dormir(espera)
     uso = resposta.json.get("usage") or {}
     log.info(
         "Resumo IA: %s tokens de entrada, %s de saída em %.1f s",
-        uso.get("input_tokens"), uso.get("output_tokens"), resposta.duracao_segundos,
+        uso.get("prompt_tokens"), uso.get("completion_tokens"), resposta.duracao_segundos,
     )  # fmt: skip
     return extrair_texto(resposta.json)
 
@@ -526,11 +586,26 @@ def gerar_resumos(
     modelo: str | None = None,
     prompt: Prompt | None = None,
     sessao: requests.Session | None = None,
+    pausa_segundos: float | None = None,
+    teto_segundos: float | None = None,
+    dormir: Callable[[float], None] | None = None,
+    relogio: Callable[[], float] = time.monotonic,
 ) -> ResultadoResumos:
-    """Gera (ou mantém) o resumo dos 33 recortes. Falhas ficam no resultado; nada é levantado por recorte."""
-    modelo = modelo or config.ANTHROPIC_MODELO
+    """Gera (ou mantém) o resumo dos 33 recortes. Falhas ficam no resultado; nada é levantado por recorte.
+
+    Ritmo (plano gratuito do Groq, spec.md §11.1): ``pausa_segundos`` entre chamadas à API (não conta
+    recorte de hash igual) e ``teto_segundos`` de tempo total; ao atingir o teto, os recortes que ainda
+    pediriam chamada ficam em ``adiados`` (a próxima execução os gera: o hash não foi gravado).
+    """
+    modelo = modelo or config.GROQ_MODELO
     prompt = prompt or carregar_prompt()
-    sessao = sessao or http.criar_sessao_api()
+    sessao = sessao or http.criar_sessao_api(repetir_429=False)
+    pausa = config.GROQ_PAUSA_SEGUNDOS if pausa_segundos is None else pausa_segundos
+    teto = config.GROQ_TETO_SEGUNDOS if teto_segundos is None else teto_segundos
+    dormir = dormir or time.sleep
+    inicio = relogio()
+    prazo = inicio + teto
+    chamadas = 0
     resultado = ResultadoResumos()
     falhas_seguidas = 0
     for tipo, recorte in listar_recortes(conn):
@@ -547,17 +622,39 @@ def gerar_resumos(
             resultado.inalterados += 1
             continue
 
+        if resultado.teto_atingido or relogio() >= prazo:
+            resultado.teto_atingido = True
+            resultado.adiados += 1
+            continue
         anterior = None
         estranhos: list[str] = []
         texto = None
         try:
             for _ in range(TENTATIVAS_GERACAO):
-                texto = solicitar_resumo(entrada, prompt, modelo, chave, sessao=sessao, anterior=anterior)
+                if chamadas and pausa > 0:
+                    if relogio() + pausa >= prazo:
+                        raise ErroTempoEsgotado("a pausa entre chamadas passa do teto de tempo")
+                    dormir(pausa)
+                chamadas += 1
+                texto = solicitar_resumo(
+                    entrada, prompt, modelo, chave,
+                    sessao=sessao, anterior=anterior, dormir=dormir, relogio=relogio, prazo=prazo,
+                )  # fmt: skip
                 estranhos = validar_numeros(texto, entrada)
                 if not estranhos:
                     break
                 log.warning("Resumo IA %s reprovado na validação de números: %s", rotulo, estranhos)
                 anterior = (texto, estranhos)
+        except ErroTempoEsgotado as erro:
+            log.warning("Resumo IA %s adiado: %s", rotulo, erro)
+            resultado.teto_atingido = True
+            resultado.adiados += 1
+            continue
+        except ErroCotaDiaria as erro:
+            log.warning("Resumo IA %s: %s", rotulo, erro)
+            resultado.falhas_api[rotulo] = str(erro)[:200]
+            resultado.interrompido = "cota diária do Groq esgotada; restante pulado"
+            break
         except (ErroColeta, ErroResumo) as erro:
             status = getattr(erro, "status", None)
             mensagem = erro.mensagem if isinstance(erro, ErroColeta) else str(erro)
@@ -595,6 +692,11 @@ def registrar_resultado(
         partes.append("números reprovados: " + "; ".join(resultado.falhas_validacao))
     if resultado.interrompido:
         partes.append(resultado.interrompido)
+    if resultado.teto_atingido:
+        partes.append(
+            f"teto de tempo atingido: {resultado.adiados} recorte(s) ficam para a próxima execução "
+            f"(o hash não foi gravado, então serão gerados lá)"
+        )
     db.registrar_etapa(
         conn,
         execucao_id,
@@ -626,17 +728,17 @@ def registrar_resultado(
 
 
 def executar(conn: psycopg.Connection, execucao_id, *, sessao: requests.Session | None = None) -> ResultadoResumos | None:
-    """Passo do pipeline: nunca levanta. Sem ``ANTHROPIC_API_KEY`` é pulado (log, sem registro em ops).
+    """Passo do pipeline: nunca levanta. Sem ``GROQ_API_KEY`` é pulado (log, sem registro em ops).
 
     Falha da API ou da validação vira etapa ``falha`` e checagem em ``ops`` e NÃO muda o status da
     execução (a gold já foi publicada; o resumo é um complemento).
     """
-    chave = config.ler_anthropic_api_key()
+    chave = config.ler_groq_api_key()
     if chave is None:
-        log.info("Resumo por IA pulado: ANTHROPIC_API_KEY não definida")
+        log.info("Resumo por IA pulado: GROQ_API_KEY não definida")
         return None
     inicio = time.perf_counter()
-    modelo = config.ANTHROPIC_MODELO
+    modelo = config.GROQ_MODELO
     try:
         prompt = carregar_prompt()
         # Savepoint (ou transação, em autocommit): um erro de SQL aqui é desfeito sem envenenar a

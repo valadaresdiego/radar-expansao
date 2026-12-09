@@ -18,8 +18,10 @@ VARIAVEIS = (
     "HTTP_TIMEOUT",
     "LOG_LEVEL",
     "TEST_DB_URL",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_MODELO",
+    "GROQ_API_KEY",
+    "GROQ_MODELO",
+    "GROQ_PAUSA_SEGUNDOS",
+    "GROQ_TETO_SEGUNDOS",
 )
 
 URL_SECRETA = "postgresql://usuario:senha-super-secreta@host.exemplo:5432/postgres"
@@ -60,13 +62,16 @@ def test_padroes_quando_nada_definido(recarregar):
     assert cfg.LOG_LEVEL == "INFO"
 
 
-def test_anthropic_opcional_modelo_padrao_e_chave_so_quando_definida(recarregar, monkeypatch):
+def test_groq_opcional_modelo_padrao_e_chave_so_quando_definida(recarregar, monkeypatch):
     cfg = recarregar()
-    assert cfg.ANTHROPIC_MODELO == "claude-opus-5-5"
-    assert cfg.ler_anthropic_api_key() is None  # opcional: sem chave não é erro
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "chave-falsa-de-teste")
-    assert cfg.ler_anthropic_api_key() == "chave-falsa-de-teste"
-    assert recarregar(ANTHROPIC_MODELO="claude-sonnet-5-5").ANTHROPIC_MODELO == "claude-sonnet-5-5"
+    assert cfg.GROQ_MODELO == "openai/gpt-oss-120b"
+    assert (cfg.GROQ_PAUSA_SEGUNDOS, cfg.GROQ_TETO_SEGUNDOS) == (20.0, 600)
+    assert cfg.ler_groq_api_key() is None  # opcional: sem chave não é erro
+    monkeypatch.setenv("GROQ_API_KEY", "chave-falsa-de-teste")
+    assert cfg.ler_groq_api_key() == "chave-falsa-de-teste"
+    assert recarregar(GROQ_MODELO="openai/gpt-oss-20b").GROQ_MODELO == "openai/gpt-oss-20b"
+    outro = recarregar(GROQ_PAUSA_SEGUNDOS="7.5", GROQ_TETO_SEGUNDOS="90")
+    assert (outro.GROQ_PAUSA_SEGUNDOS, outro.GROQ_TETO_SEGUNDOS) == (7.5, 90)
 
 
 def test_converte_tipos(recarregar):

@@ -1,0 +1,34 @@
+{
+  "object": "chat.completion",
+  "created": 1796822103,
+  "model": "openai/gpt-oss-120b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "No recorte UF XY, 12 municípios foram elegíveis na faixa de 100 mil a 500 mil habitantes e o ranking traz Cidade Alfa (população 299.842, PIB per capita R$ 45.123,5, crescimento populacional 1,8 % a ano e crescimento real do PIB pc 3,2 %) como a melhor posicionada, seguida por Cidade Beta (população 210.500, PIB R$ 38.000,0, crescimento 1,2 % a ano, PIB pc 2,1 %) e Cidade Gama (população 180.300, PIB R$ 31.250,75, crescimento 0,9 % a ano, PIB pc 1,5 %). Todas elas obtiveram contribuição máxima em cada critério (população 22,6, PIB per capita 20,1, crescimento pop 17,5 e dinamismo 15,2). O termômetro indica “Expandir com cautela”, com um sinal favorável (dólar), um neutro (IPCA acumulado) e um desfavorável (Selic)."
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "queue_time": 0.2516584,
+    "prompt_tokens": 1850,
+    "prompt_time": 0.113632899,
+    "completion_tokens": 325,
+    "completion_time": 0.68306352,
+    "total_tokens": 2175,
+    "total_time": 0.796696419,
+    "completion_tokens_details": {
+      "reasoning_tokens": 56
+    }
+  },
+  "usage_breakdown": null,
+  "system_fingerprint": "fp_8ea50c0161",
+  "x_groq": {
+    "seed": 53088677
+  },
+  "service_tier": "on_demand"
+}
