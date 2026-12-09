@@ -927,6 +927,9 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | Para cada linha do ranking, `abs(Σ contrib − score) ≤ 0,01` | gold | sim |
 | `ranking_expansao` confere os 33 recortes (linhas = elegíveis em cada um; recorte vazio passa) e só tem municípios com `dados_suficientes` e dentro da faixa | gold | sim |
 | Termômetro tem exatamente 3 sinais e 1 veredito | gold | sim |
+| `gold.indicadores_municipio` com uma linha por município e `dados_suficientes` em ≥ 99,9% | gold | não |
+| `gold.contexto_macro` sem mês faltando, com o mês corrente e com Selic no último mês | gold | não |
+| Termômetro com sinal coerente com a variação e datas dos sinais a no máximo 80 dias uma da outra | gold | não |
 
 **Detalhes das checagens da silver** (`silver_01_bloqueantes.sql` e `silver_02_alertas.sql`, uma linha em `ops.checagem_qualidade` por checagem e execução; `detalhe` com os números ou códigos que falharam, até 500 caracteres):
 
@@ -960,6 +963,20 @@ O `ROLLBACK` também desfaz as etapas `gold / <tabela>` que os `.sql` gravaram e
 | `ranking_recortes_elegiveis` | Recortes esperados: Brasil, `silver.dim_regiao` e `silver.dim_uf` (33). Em cada recorte, o nº de linhas tem de ser igual ao nº de municípios de `gold.indicadores_municipio` no recorte, na faixa e com `dados_suficientes`. Nenhum recorte fora dos esperados e nenhuma linha de município fora do recorte, da faixa ou sem dados. Um recorte sem elegíveis passa (DF: Brasília, único município, está acima da faixa). A faixa vem dos `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`), sem repetir os números. Dimensões vazias reprovam |
 | `termometro_completo` | `termometro_sinal` com exatamente 3 linhas e `termometro_veredito` com exatamente 1 |
 
+**Alertas da gold** (`gold_02_alertas.sql`, todos não bloqueantes, mesmo contrato de um único `SELECT`; reprovar só aparece na página Status: `pipeline.reconstruir_gold` só dá `ROLLBACK` por `bloqueante AND NOT passou`, então a gold é confirmada e a execução termina em `sucesso`). Tabela vazia ou sinal sem data reprova a checagem que a inspeciona. "Hoje" é `radar.data_referencia` (sem o parâmetro, `current_date`; §4).
+
+| Nome (`checagem`) | Regra |
+|---|---|
+| `indicadores_linhas_igual_dim` | `count(gold.indicadores_municipio) = count(silver.dim_municipio)`; `dim_municipio` vazia reprova |
+| `indicadores_cobertura_dados` | `dados_suficientes` em ≥ 99,9% das linhas. O denominador é **todas** as linhas da gold, sem excluir os municípios sem dados por motivo legítimo (ex.: 5101837, sem estimativa de população): 1 em 5.570 dá 99,98%, e excluí-los esconderia uma perda real de cobertura. A conta é `suficientes × 1000 ≥ linhas × 999`, em inteiros. O `detalhe` lista até 5 municípios sem dados |
+| `contexto_macro_sem_lacuna` | todos os meses entre `min(mes)` e `max(mes)` existem; o `detalhe` lista até 12 meses faltando |
+| `contexto_macro_mes_corrente` | existe a linha de `date_trunc('month', radar.data_referencia)` |
+| `contexto_macro_selic_atual` | `selic_meta` não nula no último mês de `contexto_macro` |
+| `termometro_sinal_coerente` | `sinal` NULL se e só se `variacao` NULL; `favoravel` exige `variacao < 0` e `desfavoravel` exige `variacao > 0`. Confere só o sinal da variação: os limiares moram em `20_gold/04_termometro.sql` (§5.6) e não são repetidos aqui; o limite exato é coberto por `tests/test_termometro.py` |
+| `termometro_datas_proximas` | `max(data_referencia) − min(data_referencia)` dos sinais ≤ **80 dias**; sinal sem `data_referencia` reprova. O IPCA de um mês M (dia 1) só sai por volta do dia 10 de M+1, então no pior dia normal (dia 9) o último IPCA tem uns 70 dias de atraso frente à Selic e ao dólar do dia. 80 dias dá folga para feriado e atraso de divulgação do IBGE, e um mês de IPCA perdido (~100 dias) dispara. Alternativas descartadas: 45 dias (dispararia no atraso normal) e comparar com a data de hoje (alertaria também quando só o BCB atrasa) |
+
+Os dois limites numéricos (999 milésimos e 80 dias) ficam num único `VALUES` no topo do arquivo; um teste confere que o SQL e esta seção dizem o mesmo.
+
 Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias.
 
 ---
@@ -975,6 +992,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
 | Integração — transação da gold | Caminho feliz: `COMMIT` e as 4 checagens com `passou = true`. Pesos com soma ≠ 1: `ROLLBACK`, gold anterior intacta, `passou = false` persistida em `ops.checagem_qualidade`, etapa `transacao_gold` e execução `parcial`. Cada checagem reprova o que deve. Arquivo fora do contrato → `falha` | pytest contra `TEST_DB_URL` (`tests/test_gold_transacao.py`, `tests/test_pipeline.py`) |
+| Integração — alertas da gold | Caminho feliz (7 checagens, `bloqueante = false`, todas passam) e um caso de falha por checagem (linha a menos, cobertura 99,9% no limite, mês faltando, mês corrente ausente, Selic nula, sinal incoerente, IPCA atrasado, tabelas vazias). Reprovação não bloqueante mantém o `COMMIT` e a execução termina em `sucesso` | pytest contra `TEST_DB_URL` (`tests/test_gold_alertas.py`) |
 | Integração — data de referência | Nenhum teste lê o relógio: `tests/apoio.py::DATA_REFERENCIA` (2026-12-03) vai como `radar.data_referencia` para a silver, a gold e as checagens, e as séries sintéticas se ancoram nela. `contexto_macro` roda com três datas de referência (ago/2026, fev/2027, dez/2026) e o fim da série segue a data; com string vazia o fim é o mês de `current_date` | pytest contra `TEST_DB_URL` (`tests/test_gold_macro.py`) |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
 | Integração — role `radar_app` | `SELECT` em `silver.dim_uf` (e em toda tabela bronze/silver) → *permission denied*; `gold.*`, `ops.*` e `gold.fn_ranking` → ok; nenhuma escrita nem `CREATE`; tabela nova em `gold`/`ops` já legível; DDL idempotente e sem senha | pytest contra `TEST_DB_URL` com `SET LOCAL ROLE radar_app` num savepoint (`tests/test_role_radar_app.py`) |
