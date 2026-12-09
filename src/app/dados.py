@@ -487,3 +487,39 @@ def ler_fontes_macro() -> dict[str, str]:
     if df.empty:
         return {}
     return dict(zip(df["indicador"], df["rotulo"]))
+
+
+# --- Ficha do município: séries e percentis (issue #39) --------------------------------------
+
+SQL_SERIE_MUNICIPIO = """
+SELECT ano, populacao, origem_populacao, base_populacao,
+       pib_mil_reais, pib_per_capita, pib_pc_uf
+FROM gold.serie_municipio
+WHERE municipio_id = %(municipio_id)s
+ORDER BY ano
+"""
+
+SQL_PERCENTIS_MUNICIPIO = """
+SELECT recorte_tipo, recorte, pctl_populacao, pctl_pib_pc, pctl_cresc_pop, pctl_dinamismo
+FROM gold.ranking_expansao
+WHERE municipio_id = %(municipio_id)s
+ORDER BY array_position(ARRAY['uf', 'regiao', 'brasil'], recorte_tipo)
+"""
+
+
+@st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
+def ler_serie_municipio(municipio_id: str) -> pd.DataFrame:
+    """Série anual do município (``gold.serie_municipio``), do ano mais antigo ao mais recente.
+
+    ``origem_populacao`` = ``estimativa``/``censo``/``interpolada``; ``base_populacao`` marca a quebra
+    metodológica das estimativas (spec §5.2, ADR-4); ``pib_pc_uf`` = média ponderada da UF no ano.
+    Município sem série → DataFrame vazio (sem linhas); valor ausente chega como ``None``/``NaN``.
+    """
+    return executar_consulta(SQL_SERIE_MUNICIPIO, {"municipio_id": municipio_id})
+
+
+@st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
+def ler_percentis_municipio(municipio_id: str) -> pd.DataFrame:
+    """Percentil (0–100) do município em cada critério, no ranking da faixa padrão, por recorte
+    (UF, região, Brasil). Sem linhas: o município não é elegível na faixa padrão."""
+    return executar_consulta(SQL_PERCENTIS_MUNICIPIO, {"municipio_id": municipio_id})

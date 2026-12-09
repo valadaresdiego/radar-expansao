@@ -4,11 +4,17 @@ import re
 import unicodedata
 
 import pandas as pd
+import plotly.graph_objects as go
 import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
 
 from src.app import componentes as c
 from src.app import dados
+
+SEPARADORES_PT_BR = ",."  # plotly: decimal "," e milhar "."
+ROTULOS_ORIGEM = {"estimativa": "Estimativa", "censo": "Censo", "interpolada": "Interpolada"}
+SIMBOLOS_ORIGEM = {"estimativa": "circle", "censo": "diamond", "interpolada": "circle-open"}
+ROTULOS_RECORTE = {"uf": "Na UF", "regiao": "Na região", "brasil": "No Brasil"}
 
 COLUNAS_TABELA = {
     "nome": "Município",
@@ -113,6 +119,132 @@ def renderizar_situacao_ranking(linha) -> None:
     st.caption("Ranking da faixa padrão de população (spec §5.5).")
 
 
+def achar_quebra_de_base(serie: pd.DataFrame) -> tuple[int | None, str | None]:
+    """Primeiro ano da base metodológica mais recente (ADR-4) e seu rótulo, ou ``(None, None)`` se a base não muda."""
+    base = serie.dropna(subset=["base_populacao"])
+    if base.empty or base["base_populacao"].nunique() < 2:
+        return None, None
+    ultima = base["base_populacao"].iloc[-1]
+    return int(base[base["base_populacao"] == ultima]["ano"].min()), ultima
+
+
+def preparar_grafico(fig: go.Figure, titulo_y: str) -> go.Figure:
+    fig.update_layout(
+        separators=SEPARADORES_PT_BR,
+        margin={"l": 10, "r": 10, "t": 30, "b": 10},
+        height=340,
+        yaxis_title=titulo_y,
+        xaxis={"tickformat": "d", "title": None},
+        legend={"orientation": "h", "y": -0.2},
+    )
+    return fig
+
+
+def montar_grafico_populacao(serie: pd.DataFrame) -> go.Figure:
+    pop = serie.dropna(subset=["populacao"])
+    fig = go.Figure(go.Scatter(x=pop["ano"], y=pop["populacao"], mode="lines", line={"width": 2}, name="População",
+                               hoverinfo="skip"))
+    for origem, grupo in pop.groupby("origem_populacao"):
+        fig.add_trace(go.Scatter(
+            x=grupo["ano"], y=grupo["populacao"], mode="markers", name=ROTULOS_ORIGEM.get(origem, origem),
+            marker={"symbol": SIMBOLOS_ORIGEM.get(origem, "circle"), "size": 9, "line": {"width": 1.5}},
+            hovertemplate="%{x}: %{y:,.0f} hab.<extra>" + ROTULOS_ORIGEM.get(origem, origem) + "</extra>",
+        ))
+    ano_quebra, base = achar_quebra_de_base(pop)
+    if ano_quebra is not None:
+        fig.add_vline(x=ano_quebra, line_dash="dash", line_width=1,
+                      annotation_text=f"Quebra de base: {base}", annotation_position="top left")
+    return preparar_grafico(fig, "Habitantes")
+
+
+def montar_grafico_pib(serie: pd.DataFrame, uf_sigla: str) -> go.Figure:
+    pib = serie.dropna(subset=["pib_per_capita"])
+    fig = go.Figure(go.Scatter(
+        x=pib["ano"], y=pib["pib_per_capita"], mode="lines+markers", name="Município",
+        hovertemplate="%{x}: R$ %{y:,.0f}<extra>Município</extra>",
+    ))
+    uf = serie.dropna(subset=["pib_pc_uf"])
+    fig.add_trace(go.Scatter(
+        x=uf["ano"], y=uf["pib_pc_uf"], mode="lines", name=f"Média da UF {uf_sigla}", line={"dash": "dot"},
+        hovertemplate="%{x}: R$ %{y:,.0f}<extra>Média da UF</extra>",
+    ))
+    ano_quebra, base = achar_quebra_de_base(serie)
+    if ano_quebra is not None:
+        fig.add_vline(x=ano_quebra, line_dash="dash", line_width=1,
+                      annotation_text=f"Quebra de base da população: {base}", annotation_position="top left")
+    return preparar_grafico(fig, "PIB per capita (R$)")
+
+
+def formatar_percentil(valor) -> str:
+    return c.TRACO if c.eh_ausente(valor) else f"P{c.formatar_numero(valor)}"
+
+
+def montar_tabela_percentis(percentis: pd.DataFrame) -> pd.DataFrame:
+    """Linhas = critérios do ranking; colunas = UF, região e Brasil. Ausente vira ``—``."""
+    tabela = {}
+    for _, p in percentis.iterrows():
+        tabela[ROTULOS_RECORTE.get(p["recorte_tipo"], p["recorte"])] = [
+            formatar_percentil(p[criterio.coluna_nota]) for criterio in c.CRITERIOS.values()
+        ]
+    return pd.DataFrame(tabela, index=[criterio.nome for criterio in c.CRITERIOS.values()]).rename_axis("Critério")
+
+
+def renderizar_percentis(linha) -> None:
+    st.subheader("Posição em cada critério")
+    percentis = dados.ler_percentis_municipio(linha["municipio_id"])
+    if percentis.empty:
+        st.caption("Sem percentis: o município está fora do ranking da faixa padrão de população.")
+        return
+    st.dataframe(montar_tabela_percentis(percentis), width="stretch")
+    st.caption(
+        "Percentil de 0 a 100 entre os municípios do recorte no ranking da faixa padrão "
+        "(P90 = acima de 90% deles); quanto maior, melhor."
+    )
+
+
+def renderizar_comparacao_uf(linha) -> None:
+    st.subheader(f"Comparação com a média da UF {linha['uf_sigla']}")
+    pc, pc_uf = linha["pib_per_capita"], linha["pib_pc_uf"]
+    colunas = st.columns(3)
+    colunas[0].metric("PIB per capita do município", c.formatar_moeda(pc))
+    colunas[1].metric("PIB per capita médio da UF", c.formatar_moeda(pc_uf))
+    if c.eh_ausente(pc) or c.eh_ausente(pc_uf) or pc_uf == 0:
+        colunas[2].metric("Diferença para a UF", c.TRACO)
+    else:
+        colunas[2].metric("Diferença para a UF", c.formatar_percentual((pc / pc_uf - 1) * 100, 1, com_sinal=True))
+    c.renderizar_legenda_fonte(linha["fonte_pib"], linha["ano_pib"])
+    st.caption("Média da UF ponderada: soma do PIB dividida pela soma da população dos municípios com os dois dados (spec §5.2).")
+
+
+def renderizar_series(linha) -> None:
+    st.subheader("Série histórica")
+    serie = dados.ler_serie_municipio(linha["municipio_id"])
+    if serie.empty or (serie["populacao"].isna().all() and serie["pib_per_capita"].isna().all()):
+        st.info("Sem série histórica de população e PIB para este município.", icon=":material/info:")
+        return
+    esquerda, direita = st.columns(2)
+    with esquerda:
+        st.markdown("**População**")
+        if serie["populacao"].isna().all():
+            st.caption("Sem população na série.")
+        else:
+            st.plotly_chart(montar_grafico_populacao(serie), width="stretch", config={"displayModeBar": False})
+            c.renderizar_legenda_fonte(linha["fonte_populacao"], linha["ano_populacao"])
+    with direita:
+        st.markdown("**PIB per capita**")
+        if serie["pib_per_capita"].isna().all():
+            st.caption("Sem PIB na série.")
+        else:
+            st.plotly_chart(montar_grafico_pib(serie, linha["uf_sigla"]), width="stretch", config={"displayModeBar": False})
+            c.renderizar_legenda_fonte(linha["fonte_pib"], linha["ano_pib"])
+    st.caption(
+        "Estimativas até 2021 partem do Censo 2010; de 2024 em diante, do Censo 2022 (ADR-4): compare a "
+        "tendência dentro de cada base, não o salto entre elas. O ano do Censo é o ponto losango; "
+        "os anos sem estimativa entre o Censo e a próxima são interpolados (círculo vazado)."
+    )
+    renderizar_comparacao_uf(linha)
+
+
 def renderizar_cartao(linha) -> None:
     st.header(f"{linha['nome']} ({linha['uf_sigla']})")
     if not c.eh_ausente(linha["motivo_exclusao"]):
@@ -136,6 +268,8 @@ def renderizar_cartao(linha) -> None:
         c.renderizar_legenda_fonte(linha["fonte_pib"], linha["ano_pib"])
         st.caption(formatar_janela(linha["janela_pib"]))
     renderizar_situacao_ranking(linha)
+    renderizar_percentis(linha)
+    renderizar_series(linha)
 
 
 st.set_page_config(page_title="Municípios · Radar Expansão", layout="wide")

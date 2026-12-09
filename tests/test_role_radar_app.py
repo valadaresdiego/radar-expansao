@@ -19,6 +19,7 @@ ARQUIVO_ROLE = runner.PASTA_SQL / runner.PASTA_DDL / "10_role_radar_app.sql"
 
 TABELAS_GOLD = (
     "indicadores_municipio",
+    "serie_municipio",
     "pesos_ranking",
     "ranking_expansao",
     "contexto_macro",

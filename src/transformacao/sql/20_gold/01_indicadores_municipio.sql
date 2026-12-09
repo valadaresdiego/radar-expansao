@@ -13,6 +13,8 @@
 --   posterior do município → interpolação geométrica censo × (est_prox/censo)^((N − censo)/(prox − censo));
 --   senão NULL (anos antes do Censo só têm a estimativa). Hoje: 2023 = censo2022 × (est2024/censo2022)^(1/2).
 --   A população interpolada não é arredondada.
+--   A regra mora em silver.vw_populacao_municipio_ano (00_ddl/13_serie_municipio.sql), compartilhada com
+--   20_gold/05_serie_municipio.sql.
 --
 -- Deflator I(N)/I(N−3): I(a) = média no ano a do número-índice acumulado Π(1 + v/100) do ipca_mensal.
 -- A base do índice se cancela na razão, então a cadeia começa em janeiro de N − 3: um mês ausente
@@ -48,13 +50,7 @@ serie AS (  -- pivot da silver: só os anos de referência de cada município
            max(f.valor) FILTER (WHERE f.indicador = 'populacao_estimada' AND f.ano = r.ano_pop)    AS pop_ult,
            max(f.valor) FILTER (WHERE f.indicador = 'populacao_censo'    AND f.ano = r.ano_censo)  AS censo,
            max(f.valor) FILTER (WHERE f.indicador = 'pib'                AND f.ano = r.ano_pib)    AS pib_n,
-           max(f.valor) FILTER (WHERE f.indicador = 'pib'                AND f.ano = r.ano_pib_n3) AS pib_n3,
-           max(f.valor) FILTER (WHERE f.indicador = 'populacao_estimada' AND f.ano = r.ano_pib)    AS est_n,
-           max(f.valor) FILTER (WHERE f.indicador = 'populacao_estimada' AND f.ano = r.ano_pib_n3) AS est_n3,
-           -- primeira estimativa depois do Censo (hoje 2024): ponta direita da interpolação
-           min(f.ano)   FILTER (WHERE f.indicador = 'populacao_estimada' AND f.ano > r.ano_censo)  AS ano_prox,
-           (array_agg(f.valor ORDER BY f.ano)
-               FILTER (WHERE f.indicador = 'populacao_estimada' AND f.ano > r.ano_censo))[1]       AS est_prox
+           max(f.valor) FILTER (WHERE f.indicador = 'pib'                AND f.ano = r.ano_pib_n3) AS pib_n3
     FROM silver.fato_indicador_municipal AS f
     CROSS JOIN referencia AS r
     WHERE f.valor IS NOT NULL
@@ -93,32 +89,20 @@ calculado AS (
            u.sigla::text  AS uf_sigla,
            rg.sigla::text AS regiao_sigla,
            rg.nome        AS regiao_nome,
-           s.pop_ult, s.censo, s.pib_n, s.pib_n3, p.pop_n, p.pop_n3,
+           s.pop_ult, s.censo, s.pib_n, s.pib_n3, vn.populacao AS pop_n, vn3.populacao AS pop_n3,
            CASE WHEN s.pop_ult > 0 AND s.censo > 0 AND r.ano_pop > r.ano_censo
                 THEN (power(s.pop_ult / s.censo, 1::numeric / (r.ano_pop - r.ano_censo)) - 1) * 100
            END AS cagr,
-           s.pib_n  * 1000 / nullif(p.pop_n, 0)  AS pc_n,
-           s.pib_n3 * 1000 / nullif(p.pop_n3, 0) AS pc_n3
+           s.pib_n  * 1000 / nullif(vn.populacao, 0)  AS pc_n,
+           s.pib_n3 * 1000 / nullif(vn3.populacao, 0) AS pc_n3
     FROM silver.dim_municipio AS m
     JOIN silver.dim_uf AS u ON u.uf_id = m.uf_id
     JOIN silver.dim_regiao AS rg ON rg.regiao_id = u.regiao_id
     CROSS JOIN referencia AS r
     LEFT JOIN serie AS s ON s.municipio_id = m.municipio_id
-    CROSS JOIN LATERAL (  -- pop(N) e pop(N − 3) pela mesma regra
-        SELECT max(x.pop) FILTER (WHERE x.ano = r.ano_pib)    AS pop_n,
-               max(x.pop) FILTER (WHERE x.ano = r.ano_pib_n3) AS pop_n3
-        FROM (
-            SELECT v.ano,
-                   CASE
-                       WHEN v.estimativa IS NOT NULL THEN v.estimativa
-                       WHEN v.ano = r.ano_censo THEN s.censo
-                       WHEN v.ano > r.ano_censo AND v.ano < s.ano_prox AND s.censo > 0 AND s.est_prox > 0
-                           THEN s.censo * power(s.est_prox / s.censo,
-                                                (v.ano - r.ano_censo)::numeric / (s.ano_prox - r.ano_censo))
-                   END AS pop
-            FROM (VALUES (r.ano_pib::int, s.est_n), (r.ano_pib_n3, s.est_n3)) AS v(ano, estimativa)
-        ) AS x
-    ) AS p
+    -- pop(N) e pop(N − 3) pela regra única da view (§5.2); mesma lida por gold.serie_municipio
+    LEFT JOIN silver.vw_populacao_municipio_ano AS vn  ON vn.municipio_id  = m.municipio_id AND vn.ano  = r.ano_pib
+    LEFT JOIN silver.vw_populacao_municipio_ano AS vn3 ON vn3.municipio_id = m.municipio_id AND vn3.ano = r.ano_pib_n3
 ),
 media_uf AS (
     SELECT uf_sigla, sum(pib_n) * 1000 / nullif(sum(pop_n), 0) AS pib_pc_uf
