@@ -104,12 +104,17 @@ st.plotly_chart(montar_grafico(regioes, por_percentual), width="stretch")
 tabela = pd.DataFrame(
     {
         "Região": regioes["regiao_nome"],
-        "Municípios com PIB per capita": regioes["municipios"].map(componentes.formatar_numero),
-        "Com PIB per capita alto": regioes["municipios_pib_pc_alto"].map(componentes.formatar_numero),
-        "% com PIB per capita alto": regioes["pct_pib_pc_alto"].map(componentes.formatar_percentual),
+        "Municípios com PIB per capita": regioes["municipios"],
+        "Com PIB per capita alto": regioes["municipios_pib_pc_alto"],
+        "% com PIB per capita alto": regioes["pct_pib_pc_alto"],
     }
 )
-st.dataframe(tabela, hide_index=True, width="stretch")
+formatos = {
+    "Municípios com PIB per capita": componentes.formatar_numero,
+    "Com PIB per capita alto": componentes.formatar_numero,
+    "% com PIB per capita alto": componentes.formatar_percentual,
+}
+componentes.renderizar_tabela(componentes.estilizar_tabela(tabela, formatos))
 st.caption("Só entram municípios com PIB per capita calculado (população e PIB disponíveis).")
 
 if corte is None:

@@ -12,6 +12,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from src.app import dados
+from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -175,8 +176,10 @@ def test_busca_sem_resultado_mostra_mensagem_de_filtro_vazio(app_falso):
 
 def test_municipio_sem_dados_mostra_traco_e_motivo_nunca_zero(app_falso):
     app = rodar()
-    linha = app.dataframe[0].value.set_index("Município").loc["Sem Dados"]
+    dado = app.dataframe[0].value.set_index("Município").loc["Sem Dados"]
+    linha = texto_exibido(app.dataframe[0]).set_index("Município").loc["Sem Dados"]
     for coluna in ("População", "PIB (R$ mil)", "PIB per capita", "Crescimento pop. (% ao ano)", "Dinamismo (% ao ano)"):
+        assert pd.isna(dado[coluna])
         assert linha[coluna] == "—"
     assert "sem Censo 2022; sem PIB 2023" in linha["Situação"]
 
@@ -247,8 +250,8 @@ def test_ficha_mostra_graficos_de_populacao_e_pib_com_quebra_de_base(app_falso):
 
 def test_ficha_mostra_percentis_e_comparacao_com_a_uf(app_falso):
     app = selecionar(rodar(), "3136702")
-    tabelas = [d.value for d in app.dataframe]
-    percentis = tabelas[-1]
+    percentis = texto_exibido(app.dataframe[len(app.dataframe) - 1])
+    percentis.index = app.dataframe[len(app.dataframe) - 1].value.index
     assert list(percentis.columns) == ["Na UF", "No Brasil"]
     assert percentis.loc["Tamanho de mercado", "Na UF"] == "P90"
     assert percentis.loc["Crescimento populacional", "Na UF"] == "—"  # ausente, nunca zero
@@ -265,3 +268,21 @@ def test_municipio_sem_serie_mostra_mensagem_sem_quebrar(app_falso):
     assert any("Sem série histórica" in i.value for i in app.info)
     assert len(app.get("plotly_chart")) == 0
     assert any("Sem percentis" in c.value for c in app.caption)
+
+
+def test_tabela_ordena_como_numero_e_mostra_pt_br(app_falso):
+    """Issue #80: como texto, "1.000" vinha antes de "200"."""
+    elemento = rodar().dataframe[0]
+    tela = texto_exibido(elemento)
+    for coluna in (
+        "População", "Ano da população", "PIB (R$ mil)", "Ano do PIB", "PIB per capita",
+        "Crescimento pop. (% ao ano)", "Dinamismo (% ao ano)",
+    ):
+        assert pd.api.types.is_float_dtype(elemento.value[coluna]), coluna
+    com_dado = elemento.value["População"].notna().to_numpy()
+    assert com_dado.any()
+    exibida = tela["População"][com_dado].str.replace(".", "", regex=False).astype(float)
+    assert exibida.tolist() == elemento.value["População"][com_dado].tolist()
+    assert tela["PIB per capita"].str.fullmatch(r"—|R\$ \d{1,3}(\.\d{3})*").all()
+    assert tela["Ano do PIB"].str.fullmatch(r"—|\d{4}").all()  # ano sem separador de milhar
+    assert tela["Crescimento pop. (% ao ano)"].str.fullmatch(r"—|[+-]?\d+,\d{2}%").all()

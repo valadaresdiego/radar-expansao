@@ -10,6 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
 from src.app import dados
+from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -215,3 +216,19 @@ def test_m4_sem_cidade_media_acima_da_media(app_falso):
     assert len(subheaders(app)) == 4
     assert any("Nenhuma cidade média" in i.value for i in app.info)
     assert len(barras(app)) == 3
+
+
+def test_tabelas_ordenam_como_numero_e_mostram_pt_br(app_falso):
+    """Issue #80: como texto, "1.000.000" vinha antes de "930.000"."""
+    populosos, crescimento, ricos, medias = rodar().dataframe
+    assert populosos.value["População"].tolist()[:2] == [1_000_000.0, 930_000.0]
+    tela = texto_exibido(populosos)
+    assert tela["População"].tolist()[:2] == ["1.000.000", "930.000"]
+    assert tela["Ano"].tolist()[0] == "2026"
+    assert pd.api.types.is_float_dtype(crescimento.value["Crescimento ao ano"])
+    assert texto_exibido(crescimento)["Crescimento ao ano"].tolist()[0] == "9,99%"
+    assert texto_exibido(crescimento)["Janela"].tolist()[0] == "Censo 2022 → 2026"  # texto segue texto
+    assert pd.api.types.is_float_dtype(ricos.value["PIB per capita"])
+    assert texto_exibido(ricos)["PIB per capita"].tolist()[0] == "R$ 99.000"
+    assert pd.api.types.is_float_dtype(medias.value["Média da UF"])
+    assert texto_exibido(medias)["Média da UF"].tolist()[0] == "R$ 40.000"

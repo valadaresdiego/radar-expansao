@@ -9,6 +9,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from src.app import dados
+from tests.apoio import texto_exibido
 
 PASTA_APP = Path(__file__).resolve().parents[1] / "src" / "app"
 PAGINA = PASTA_APP / "pages" / "4_Brasil_por_Regiao.py"
@@ -96,7 +97,9 @@ def test_fonte_e_ano_visiveis(pagina_falsa):
 
 
 def test_tabela_formata_em_pt_br(pagina_falsa):
-    tabela = rodar().dataframe[0].value
+    elemento = rodar().dataframe[0]
+    assert elemento.value["Municípios com PIB per capita"].max() > 1000  # dado numérico
+    tabela = texto_exibido(elemento)
     sul = tabela[tabela["Região"] == "Sul"].iloc[0]
     assert sul["Municípios com PIB per capita"] == "1.191"
     assert sul["% com PIB per capita alto"] == "35,3%"
@@ -112,7 +115,8 @@ def test_regiao_sem_municipios_com_pib_aparece_com_traco(pagina_falsa):
     assert not app.exception
     tabela = app.dataframe[0].value
     assert list(tabela["Região"]) == ["Sul", "Norte"]
-    assert tabela.iloc[1]["% com PIB per capita alto"] == "—"
+    assert pd.isna(tabela.iloc[1]["% com PIB per capita alto"])  # ausente no dado, nunca zero
+    assert texto_exibido(app.dataframe[0]).iloc[1]["% com PIB per capita alto"] == "—"
 
 
 def test_sem_corte_nao_quebra(pagina_falsa):

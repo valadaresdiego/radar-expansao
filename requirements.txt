@@ -1,5 +1,5 @@
 # Dashboard
-streamlit
+streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
 pandas
 plotly
 

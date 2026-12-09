@@ -3,6 +3,7 @@
 - Filtros globais na sidebar (região, UF, faixa de população), mantidos entre páginas.
 - Banner de frescor dos dados (PRD R9).
 - Formatadores pt-BR (``1.234,5``; percentual com 1 casa) e legenda "Fonte · ano" (R7).
+- ``estilizar_tabela`` e ``renderizar_tabela``: tabela que ordena número como número e mostra pt-BR (issue #80).
 - Textos dos 4 critérios do ranking e dos sinais do termômetro, num lugar só.
 
 Uso em cada página::
@@ -20,8 +21,9 @@ Nenhum peso do ranking fica aqui: os números vêm de ``dados.ler_pesos()`` (``g
 
 from __future__ import annotations
 
+import inspect
 import logging
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -29,6 +31,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import psycopg
 import streamlit as st
+from pandas.io.formats.style import Styler
 
 from src.app import dados
 from src.config import ErroConfiguracao
@@ -170,6 +173,45 @@ def formatar_moeda(valor, casas: int = 0) -> str:
     """``45123.4`` → ``"R$ 45.123"``. Ausente → ``"—"``."""
     texto = formatar_numero(valor, casas)
     return texto if texto == TRACO else f"R$ {texto}"
+
+
+def formatar_nota(valor) -> str:
+    """Nota ou percentil de 0 a 100 com 1 casa: ``78.34`` → ``"78,3"``. Ausente → ``"—"``."""
+    return formatar_numero(valor, 1)
+
+
+def formatar_ano(valor) -> str:
+    """``2025`` → ``"2025"`` (ano não leva separador de milhar). Ausente → ``"—"``."""
+    return TRACO if eh_ausente(valor) else str(int(valor))
+
+
+def estilizar_tabela(tabela: pd.DataFrame, formatos: Mapping[str, Callable[[object], str]]) -> Styler:
+    """Tabela para o ``st.dataframe`` que ordena número como número e mostra o texto pt-BR (issue #80).
+
+    Cada coluna de ``formatos`` vai ao navegador como ``float`` (o clique no cabeçalho ordena pelo
+    valor) e aparece como o texto do formatador, via ``Styler.format``: ``"1.000"``, ``"R$ 31.418"``,
+    ``"+1,56%"``. Ausente continua ``NaN`` no dado, nunca zero, e aparece como ``—`` (mostre com
+    ``renderizar_tabela``). As demais colunas seguem como vieram. Coluna com texto em vez de número
+    levanta erro: formate só na exibição.
+
+    Não combine com ``st.column_config.NumberColumn(format=...)`` nessas colunas: com ``format`` o
+    Streamlit ignora o texto do ``Styler``. O resultado aceita ``.apply`` (destaque de linhas).
+    """
+    dados = tabela.copy()
+    for coluna in formatos:
+        dados[coluna] = pd.to_numeric(dados[coluna]).astype("float64")
+    return dados.style.format(dict(formatos))
+
+
+def renderizar_tabela(tabela: Styler, hide_index: bool = True) -> None:
+    """``st.dataframe`` de uma tabela de ``estilizar_tabela``, com ``—`` nas células ausentes.
+
+    A grade ignora o texto do ``Styler`` em célula vazia e escreve "None"; o ``placeholder`` troca por
+    ``—``. Ele existe a partir do Streamlit 1.52 (``requirements.txt``); numa versão anterior a
+    tabela funciona igual, só com "None" no ausente.
+    """
+    opcoes = {"placeholder": TRACO} if "placeholder" in inspect.signature(st.dataframe).parameters else {}
+    st.dataframe(tabela, hide_index=hide_index, width="stretch", **opcoes)
 
 
 def formatar_data(valor) -> str:

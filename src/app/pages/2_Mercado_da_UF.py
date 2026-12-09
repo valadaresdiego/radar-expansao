@@ -99,10 +99,15 @@ def desenhar_bloco(
     tabela = pd.DataFrame({"Município": rotulos.to_numpy()})
     if varias_ufs:
         tabela["UF"] = df["uf_sigla"].to_numpy()
+    formatos = {}
     for rotulo, (origem, formatar) in colunas_tabela.items():
-        tabela[rotulo] = [formatar(valor) for valor in df[origem]]
+        if formatar is texto:
+            tabela[rotulo] = [texto(valor) for valor in df[origem]]
+        else:  # número: vai como número (ordena certo) e aparece em pt-BR
+            tabela[rotulo] = df[origem].to_numpy()
+            formatos[rotulo] = formatar
     with st.expander("Ver tabela"):
-        st.dataframe(tabela, hide_index=True, width="stretch")
+        componentes.renderizar_tabela(componentes.estilizar_tabela(tabela, formatos))
     if nota:
         st.caption(nota)
     componentes.renderizar_legenda_fonte(*fonte)
@@ -122,10 +127,6 @@ def moeda(valor) -> str:
 
 def texto(valor) -> str:
     return componentes.TRACO if componentes.eh_ausente(valor) else str(valor)
-
-
-def ano(valor) -> str:
-    return componentes.TRACO if componentes.eh_ausente(valor) else str(int(valor))
 
 
 st.set_page_config(page_title="Mercado da UF · Radar Expansão", layout="wide")
@@ -155,7 +156,7 @@ with esquerda:
     else:
         desenhar_bloco(
             titulo, populosos, "populacao", numero,
-            {"População": ("populacao", numero), "Ano": ("ano_populacao", ano)},
+            {"População": ("populacao", numero), "Ano": ("ano_populacao", componentes.formatar_ano)},
             escolher_fonte(populosos, "fonte_populacao", "ano_populacao"),
             varias_ufs,
         )
@@ -193,7 +194,7 @@ with esquerda:
     else:
         desenhar_bloco(
             titulo, ricos, "pib_per_capita", moeda,
-            {"PIB per capita": ("pib_per_capita", moeda), "Ano do PIB": ("ano_pib", ano)},
+            {"PIB per capita": ("pib_per_capita", moeda), "Ano do PIB": ("ano_pib", componentes.formatar_ano)},
             escolher_fonte(ricos, "fonte_pib", "ano_pib"),
             varias_ufs,
         )
@@ -226,7 +227,7 @@ with direita:
                 "PIB per capita": ("pib_per_capita", moeda),
                 "Média da UF": ("pib_pc_uf", moeda),
                 "População": ("populacao", numero),
-                "Ano do PIB": ("ano_pib", ano),
+                "Ano do PIB": ("ano_pib", componentes.formatar_ano),
             },
             escolher_fonte(medias, "fonte_pib", "ano_pib"),
             varias_ufs,
