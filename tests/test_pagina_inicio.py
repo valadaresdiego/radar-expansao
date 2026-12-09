@@ -75,6 +75,8 @@ def app_falso(monkeypatch):
         "sinais": SINAIS,
         "veredito": VEREDITO,
         "consultas": [],
+        "resumo": None,
+        "consultas_resumo": [],
         "frescor": {
             "ultimo_sucesso_em": ontem,
             "ultima_status": "sucesso",
@@ -93,6 +95,11 @@ def app_falso(monkeypatch):
             return pd.DataFrame([estado["frescor"]])
         if sql == dados.SQL_RANKING:
             return estado["ranking"]
+        if sql == dados.SQL_FN_RANKING:
+            return estado["ranking"]
+        if sql == dados.SQL_RESUMO_IA:
+            estado["consultas_resumo"].append(params)
+            return pd.DataFrame() if estado["resumo"] is None else pd.DataFrame([estado["resumo"]])
         if sql == dados.SQL_PESOS:
             return PESOS
         if sql == dados.SQL_TERMOMETRO_SINAIS:
@@ -197,3 +204,52 @@ def test_banner_de_frescor_alerta_com_dados_velhos(app_falso):
     }
     app = rodar()
     assert len(app.warning) == 1 and "Dados desatualizados" in app.warning[0].value
+
+
+def resumo_falso(ranking: pd.DataFrame | None = None, texto: str = "Cidade 1 lidera o ranking de MG com nota 90,0.") -> dict:
+    """Linha de ``gold.resumo_ia`` cuja entrada tem as mesmas cidades do top 5 do ranking falso."""
+    ranking = ranking_falso() if ranking is None else ranking
+    return {
+        "texto": texto,
+        "modelo": "claude-opus-5-5",
+        "prompt_versao": "1",
+        "entrada": {"ranking": [{"nome": nome} for nome in ranking.head(5)["nome"]]},
+        "gerado_em": datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc),
+    }
+
+
+def test_resumo_ia_aparece_com_selo_e_data_de_geracao(app_falso):
+    app_falso["resumo"] = resumo_falso(texto="Cidade 1 lidera com R$ 45.123 de PIB per capita.")
+    app = rodar()
+    assert not app.exception
+    assert app_falso["consultas_resumo"] == [{"recorte_tipo": "uf", "recorte": "MG"}]
+    texto = textos(app)
+    assert "Gerado por IA" in texto and "04/12/2026 às 09:30" in texto  # data em horário de Brasília
+    assert "Cidade 1 lidera com R$ 45.123 de PIB per capita." not in texto  # "$" escapado: não vira fórmula
+    assert r"Cidade 1 lidera com R\$ 45.123 de PIB per capita." in texto
+
+
+def test_sem_resumo_nada_aparece(app_falso):
+    app = rodar()
+    assert not app.exception
+    assert "Gerado por IA" not in textos(app)
+    assert len(app.metric) == 5  # o resto da página segue igual
+
+
+def test_resumo_de_outro_top5_nao_aparece(app_falso):
+    antigo = ranking_falso()
+    antigo["nome"] = [f"Antiga {i}" for i in range(6)]
+    app_falso["resumo"] = resumo_falso(antigo)
+    app = rodar()
+    assert not app.exception
+    assert "Gerado por IA" not in textos(app)
+
+
+def test_resumo_so_vale_na_faixa_padrao(app_falso):
+    app_falso["resumo"] = resumo_falso()
+    app = AppTest.from_file(str(PASTA_APP / "main.py"), default_timeout=30)
+    app.session_state[c.CHAVE_POP_MIN] = 50000
+    app.run()
+    assert not app.exception
+    assert app_falso["consultas_resumo"] == []  # nem consulta
+    assert "Gerado por IA" not in textos(app)

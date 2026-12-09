@@ -1,0 +1,631 @@
+"""Resumo por IA (issue #40, PRD R15, spec.md §11.1): números, entrada, hash, cliente HTTP e pipeline.
+
+Sem rede: ``responses`` + a fixture ``anthropic_messages_resumo.json``. Ela foi MONTADA à mão a partir da
+documentação da Messages API (não há chave para gravar uma resposta real): bloco ``thinking`` vazio
+(``display`` omitido, o padrão), bloco ``text``, ``stop_reason`` e ``usage``. Troque por uma resposta real
+quando houver chave. Os testes com banco rodam em ``TEST_DB_URL``, numa transação desfeita no fim.
+"""
+
+import json
+from contextlib import contextmanager
+from decimal import Decimal
+
+import psycopg
+import pytest
+import requests
+import responses
+
+from src import config, pipeline, resumo_ia
+from src.ingestao import http
+from src.ingestao.http import ErroColeta
+from src.resumo_ia import ErroResumo, Prompt
+from src.transformacao import runner
+from tests.apoio import nova_execucao
+
+URL = resumo_ia.API_URL
+CHAVE = "chave-falsa-de-teste"
+PROMPT = Prompt(versao="7", texto="Prompt de teste.")
+
+
+def numeros(texto: str) -> list[Decimal | None]:
+    return [n.valor for n in resumo_ia.extrair_numeros(texto)]
+
+
+# --- Extração de números (pt-BR) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("299.842 habitantes", [Decimal(299842)]),
+        ("299842 habitantes", [Decimal(299842)]),
+        ("1.234,5 pontos", [Decimal("1234.5")]),
+        ("R$ 45.123,50 de PIB per capita", [Decimal("45123.50")]),
+        ("crescimento de 12,3% ao ano", [Decimal("12.3")]),
+        ("caiu 0,5 p.p. no período", [Decimal("0.5")]),
+        ("variação de -0,75 p.p.", [Decimal("0.75")]),  # o sinal é ignorado
+        ("o 1º colocado e a 2ª cidade", [Decimal(1), Decimal(2)]),
+        ("dados de 2023 e 2026", [Decimal(2023), Decimal(2026)]),
+        ("Censo 2022 → 2026", [Decimal(2022), Decimal(2026)]),
+        ("de 100 a 500 mil habitantes", [Decimal(100), Decimal(500_000)]),
+        ("entre 100 mil e 500 mil", [Decimal(100_000), Decimal(500_000)]),
+        ("2,9 milhões de pessoas", [Decimal(2_900_000)]),
+        ("em 03/12/2026", [Decimal(3), Decimal(12), Decimal(2026)]),
+        ("nota 87,35.", [Decimal("87.35")]),  # o ponto final da frase não é decimal
+        ("notas 87, 88 e 89", [Decimal(87), Decimal(88), Decimal(89)]),
+        ("sem nenhum número aqui", []),
+    ],
+)
+def test_extrai_numeros_no_formato_ptbr(texto, esperado):
+    assert numeros(texto) == esperado
+
+
+@pytest.mark.parametrize("texto", ["nota 87.5", "1.2345 habitantes", "valor 3.14"])
+def test_decimal_com_ponto_e_formato_invalido(texto):
+    assert numeros(texto) == [None]  # nunca é aceito, nem se o valor numérico existir nos dados
+
+
+def test_numero_por_extenso_vale_o_que_representa():
+    assert numeros("as cinco cidades e duas regiões") == [Decimal(5), Decimal(2)]
+    assert numeros("cem cidades") == [Decimal(100)]
+    assert numeros("12 por cento") == [Decimal(12)]  # "por cento" é o símbolo %, não o número 100
+
+
+@pytest.mark.parametrize("texto", ["metade das cidades", "mil habitantes", "o dobro da média", "dezenas de cidades"])
+def test_derivados_e_multiplicador_solto_nunca_sao_aceitos(texto):
+    assert numeros(texto) == [None]
+
+
+def test_um_e_uma_sao_artigos_nao_numeros():
+    assert numeros("um parágrafo sobre uma cidade") == []
+
+
+# --- Validação contra a entrada --------------------------------------------------------------
+
+ENTRADA = {
+    "recorte": {"tipo": "uf", "nome": "MG"},
+    "municipios_elegiveis": 6,
+    "faixa_populacao": {"minima": 100000, "maxima": 500000, "minima_mil": 100, "maxima_mil": 500},
+    "pesos_pct": {"populacao": 30.0, "dinamismo": 15.0},
+    "referencia": {"ano_populacao": 2026, "ano_pib": 2023, "janela_pop": "Censo 2022 → 2026", "janela_pib": "2020 → 2023"},
+    "ranking": [
+        {
+            "posicao": 1,
+            "nome": "Sete Lagoas",
+            "nota_final": 87.346,
+            "contribuicoes": {"populacao": 26.1},
+            "indicadores": {"populacao": 299842, "pib_per_capita_reais": 45123.456, "cresc_real_pib_pc_pct": -0.75, "x": None},
+        }
+    ],
+    "termometro": {"veredito": "Expandir agora", "favoraveis": 2, "desfavoraveis": 0, "total_sinais": 3, "sinais": []},
+}
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "Sete Lagoas é a 1ª com nota 87,3 e 299.842 habitantes.",
+        "Nota final de 87 (arredondada) e de 87,35 (duas casas); exata 87,346.",
+        "O PIB per capita é de R$ 45.123 (ou R$ 45.123,5 e R$ 45.123,46).",
+        "O PIB per capita real caiu 0,75% e o peso é de 30% (15,0%).",
+        "Dados de 2026 e de 2023, com o Censo de 2022 e a janela 2020 → 2023.",
+        "Cidades de 100 a 500 mil habitantes, ou de 100 mil a 500 mil, ou 100.000 a 500.000.",
+        "Há 6 cidades elegíveis, 2 sinais favoráveis e 0 desfavoráveis de 3.",
+        "Duas cidades favoráveis e três sinais.",  # por extenso vale o número que representa (2 e 3 existem)
+    ],
+)
+def test_texto_com_numeros_da_entrada_e_aprovado(texto):
+    assert resumo_ia.validar_numeros(texto, ENTRADA) == []
+
+
+@pytest.mark.parametrize(
+    ("texto", "estranhos"),
+    [
+        ("Nota 87,4.", ["87,4"]),  # 87,346 arredonda a 87,3 e a 87,35, nunca a 87,4
+        ("Cerca de 300 mil habitantes.", ["300 mil"]),  # arredondar a milhares não vale
+        ("Nota 999 e nota 999.", ["999"]),  # sem repetição
+        ("A soma de 87,3 e 26,1 dá 113,4.", ["113,4"]),  # nada de conta
+        ("Nota 87.3.", ["87.3"]),  # ponto decimal
+        ("Em 2027 a cidade cresce.", ["2027"]),
+        ("Metade das cidades, mil habitantes.", ["Metade", "mil"]),
+        ("Quatro cidades.", ["Quatro"]),  # 4 não existe na entrada
+    ],
+)
+def test_texto_com_numero_fora_da_entrada_e_reprovado(texto, estranhos):
+    assert resumo_ia.validar_numeros(texto, ENTRADA) == estranhos
+
+
+def test_nome_com_numero_por_extenso_na_entrada_nao_reprova():
+    assert resumo_ia.validar_numeros("Em sete lagoas, a nota é 87,3.", ENTRADA) == []  # "Sete Lagoas" (7)
+    assert resumo_ia.validar_numeros("Sete cidades.", ENTRADA) == ["Sete"]  # fora do nome, 7 não existe
+
+
+def test_numeros_de_texto_da_entrada_e_data_iso_valem():
+    entrada = {"data": "2026-12-03", "rotulo": "Caiu 0,75 p.p. em 12 meses"}
+    assert resumo_ia.validar_numeros("Em 03/12/2026 caiu 0,75 p.p. em 12 meses.", entrada) == []
+    assert resumo_ia.validar_numeros("Em 04/12/2026.", entrada) == ["04/12/2026"]  # o dia 4 não existe
+
+
+def test_booleano_e_nulo_na_entrada_nao_viram_numero_permitido():
+    entrada = {"a": True, "b": False, "c": None}
+    assert resumo_ia.validar_numeros("São 1 e 0 cidades.", entrada) == ["1", "0"]
+
+
+# --- Hash e prompt --------------------------------------------------------------------------
+
+
+def test_hash_e_estavel_e_ignora_a_ordem_das_chaves():
+    embaralhada = dict(reversed(list(ENTRADA.items())))
+    assert resumo_ia.calcular_entrada_hash(ENTRADA, "1", "m") == resumo_ia.calcular_entrada_hash(embaralhada, "1", "m")
+    assert len(resumo_ia.calcular_entrada_hash(ENTRADA, "1", "m")) == 64
+
+
+def test_hash_muda_com_entrada_versao_do_prompt_e_modelo():
+    base = resumo_ia.calcular_entrada_hash(ENTRADA, "1", "m")
+    outra = json.loads(json.dumps(ENTRADA))
+    outra["ranking"][0]["nota_final"] = 87.35
+    assert resumo_ia.calcular_entrada_hash(outra, "1", "m") != base
+    assert resumo_ia.calcular_entrada_hash(ENTRADA, "2", "m") != base
+    assert resumo_ia.calcular_entrada_hash(ENTRADA, "1", "outro-modelo") != base
+
+
+def test_prompt_versionado_no_repositorio():
+    prompt = resumo_ia.carregar_prompt()
+    assert prompt.versao == "1"
+    assert "UM parágrafo" in prompt.texto and not prompt.texto.startswith("---")
+    assert resumo_ia.ARQUIVO_PROMPT.parent.name == "prompts"
+
+
+def test_prompt_sem_cabecalho_de_versao_e_erro(tmp_path):
+    arquivo = tmp_path / "p.md"
+    arquivo.write_text("só texto, sem versão", encoding="utf-8")
+    with pytest.raises(ErroResumo, match="versao"):
+        resumo_ia.carregar_prompt(arquivo)
+
+
+# --- Cliente HTTP --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sessao():
+    return http.criar_sessao_api(backoff_fator=0)
+
+
+def resposta_api(texto: str, **extra) -> dict:
+    return {
+        "id": "msg_teste", "type": "message", "role": "assistant", "model": "claude-opus-5-5",
+        "content": [{"type": "text", "text": texto}],
+        "stop_reason": "end_turn", "usage": {"input_tokens": 10, "output_tokens": 5},
+    } | extra  # fmt: skip
+
+
+def test_corpo_da_requisicao_segue_a_messages_api():
+    corpo = resumo_ia.montar_corpo(ENTRADA, PROMPT, "claude-opus-5-5")
+    assert corpo["model"] == "claude-opus-5-5" and corpo["system"] == "Prompt de teste."
+    assert corpo["max_tokens"] == resumo_ia.MAX_TOKENS
+    assert corpo["output_config"] == {"effort": "low"}
+    assert not {"temperature", "top_p", "top_k", "thinking"} & set(corpo)  # 400 nos modelos novos / já é adaptativo
+    assert [m["role"] for m in corpo["messages"]] == ["user"]
+    assert json.loads(corpo["messages"][0]["content"].split("\n", 1)[1]) == ENTRADA
+    com_correcao = resumo_ia.montar_corpo(ENTRADA, PROMPT, "m", anterior=("texto ruim", ["999"]))
+    assert [m["role"] for m in com_correcao["messages"]] == ["user", "assistant", "user"]
+    assert "999" in com_correcao["messages"][2]["content"]
+
+
+@responses.activate
+def test_solicitar_resumo_com_a_resposta_da_fixture(sessao, carregar_fixture):
+    fixture = carregar_fixture("anthropic_messages_resumo")
+    responses.add(responses.POST, URL, json=fixture)
+    texto = resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "claude-opus-5-5", CHAVE, sessao=sessao)
+    assert texto == fixture["content"][1]["text"]  # o bloco thinking vazio é ignorado
+    pedido = responses.calls[0].request
+    assert pedido.headers["x-api-key"] == CHAVE and pedido.headers["anthropic-version"] == "2023-06-01"
+    assert json.loads(pedido.body)["model"] == "claude-opus-5-5"
+    entrada_do_texto = {"nomes": ["Sete Lagoas"], "notas": [91.2, 87.5], "n": [1, 0, 3]}
+    assert resumo_ia.validar_numeros(texto, entrada_do_texto) == []
+
+
+@responses.activate
+def test_429_e_529_sao_repetidos_ate_dar_certo(sessao):
+    responses.add(responses.POST, URL, status=429, json={"type": "error", "error": {"type": "rate_limit_error"}})
+    responses.add(responses.POST, URL, status=529, json={"type": "error", "error": {"type": "overloaded_error"}})
+    responses.add(responses.POST, URL, json=resposta_api("ok"))
+    assert resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao) == "ok"
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_5xx_persistente_vira_erro_sem_vazar_a_chave(sessao):
+    responses.add(responses.POST, URL, status=500, json={"type": "error", "error": {"type": "api_error"}})
+    with pytest.raises(ErroColeta) as erro:
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
+    assert erro.value.status == 500 and len(responses.calls) == 1 + http.TENTATIVAS
+    assert CHAVE not in str(erro.value) and CHAVE not in erro.value.mensagem
+
+
+@responses.activate
+def test_401_nao_e_repetido(sessao):
+    responses.add(responses.POST, URL, status=401, json={"type": "error", "error": {"type": "authentication_error"}})
+    with pytest.raises(ErroColeta) as erro:
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
+    assert erro.value.status == 401 and len(responses.calls) == 1
+
+
+@responses.activate
+def test_timeout_vira_erro_de_coleta(sessao):
+    responses.add(responses.POST, URL, body=requests.Timeout("lento"))
+    with pytest.raises(ErroColeta) as erro:
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
+    assert erro.value.status is None and CHAVE not in str(erro.value)
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        resposta_api("cortado", stop_reason="max_tokens"),
+        resposta_api("", stop_reason="refusal"),
+        resposta_api("x") | {"content": [{"type": "thinking", "thinking": "", "signature": "s"}]},
+    ],
+)
+@responses.activate
+def test_resposta_cortada_recusada_ou_sem_texto_e_erro(sessao, resposta):
+    responses.add(responses.POST, URL, json=resposta)
+    with pytest.raises(ErroResumo):
+        resumo_ia.solicitar_resumo(ENTRADA, PROMPT, "m", CHAVE, sessao=sessao)
+
+
+def test_politica_de_retry_do_post():
+    retry = http.criar_sessao_api().get_adapter(URL).max_retries
+    assert retry.allowed_methods == frozenset({"POST"})
+    assert set(retry.status_forcelist) == {429, 500, 502, 503, 504, 529}
+
+
+def test_chave_e_opcional_e_vem_do_ambiente(monkeypatch):
+    assert config.ler_anthropic_api_key() is None
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "   ")
+    assert config.ler_anthropic_api_key() is None  # vazio conta como ausente
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    assert config.ler_anthropic_api_key() == CHAVE
+
+
+# --- Com banco: gold sintética --------------------------------------------------------------
+
+# (id, nome, uf, regiao_sigla, regiao_nome, pop, pib_pc, cagr, dinamismo, suficiente, motivo)
+CIDADES = [
+    ("3100001", "Sete Lagoas", "MG", "SE", "Sudeste", 300000, 30000, 1.0, 2.0, True, None),
+    ("3100002", "Beta", "MG", "SE", "Sudeste", 200000, 20000, 2.0, 1.0, True, None),
+    ("3100003", "Gama", "MG", "SE", "Sudeste", 150000, 10000, 0.5, 3.0, True, None),
+    ("3100004", "Delta", "MG", "SE", "Sudeste", 140000, 12000, 0.7, 2.5, True, None),
+    ("3100005", "Épsilon", "MG", "SE", "Sudeste", 130000, 11000, 0.9, 0.5, True, None),
+    ("3100006", "Zeta", "MG", "SE", "Sudeste", 120000, 9000, 0.1, 0.2, True, None),
+    ("3500001", "Paulista", "SP", "SE", "Sudeste", 400000, 50000, 1.5, 1.5, True, None),
+    ("5300108", "Brasília", "DF", "CO", "Centro-Oeste", 2900000, 90000, 1.0, 1.0, True, None),
+]
+RECORTES_COM_RANKING = {"BR", "SE", "MG", "SP"}  # CO e DF só têm Brasília, acima da faixa 100–500 mil
+
+
+@contextmanager
+def como_radar_app(conn):
+    with conn.transaction():
+        conn.execute("SET LOCAL ROLE radar_app")
+        yield
+        conn.execute("RESET ROLE")
+
+
+@pytest.fixture
+def gold(conn_teste):
+    for tabela in ("gold.indicadores_municipio", "gold.ranking_expansao", "gold.termometro_sinal",
+                   "gold.termometro_veredito", "gold.resumo_ia", "ops.execucao"):  # fmt: skip
+        if conn_teste.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0]:
+            pytest.skip(f"{tabela} do banco de teste não está vazia")
+    with conn_teste.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO gold.indicadores_municipio (municipio_id, nome, uf_sigla, regiao_sigla, regiao_nome,"
+            " populacao, ano_populacao, pib_per_capita, ano_pib, cagr_pop_pct, cresc_real_pib_pc_pct,"
+            " dados_suficientes, motivo_exclusao, janela_pop, janela_pib)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 2026, %s, 2023, %s, %s, %s, %s,"
+            " 'Censo 2022 → 2026', '2020 → 2023')",
+            CIDADES,
+        )
+    conn_teste.execute(
+        """
+        INSERT INTO gold.ranking_expansao
+        SELECT 'brasil', 'BR', f.* FROM gold.fn_ranking() AS f
+        UNION ALL SELECT 'regiao', 'SE', f.* FROM gold.fn_ranking(p_regiao => 'SE') AS f
+        UNION ALL SELECT 'uf', u, f.* FROM unnest(ARRAY['MG', 'SP']) AS u, gold.fn_ranking(p_uf => u) AS f
+        """
+    )
+    conn_teste.execute(
+        "INSERT INTO gold.termometro_sinal (indicador, data_referencia, valor_atual, variacao, unidade_variacao,"
+        " sinal, regra) VALUES ('selic', '2026-12-01', 13.75, -0.75, 'p.p.', 'favoravel', 'r1'),"
+        " ('ipca_12m', '2026-10-01', 4.5, 0.1, 'p.p.', 'neutro', 'r2'),"
+        " ('dolar', '2026-12-01', 5.5, -2.5, '%', 'neutro', 'r3')"
+    )
+    conn_teste.execute(
+        "INSERT INTO gold.termometro_veredito (data_referencia, favoraveis, desfavoraveis, veredito)"
+        " VALUES ('2026-12-01', 1, 0, 'Expandir com cautela')"
+    )
+    return conn_teste
+
+
+def inserir_resumo(conn, tipo: str, recorte: str, texto: str, hash_entrada: str = "h", entrada: str = "{}") -> None:
+    conn.execute(
+        "INSERT INTO gold.resumo_ia (recorte_tipo, recorte, texto, modelo, prompt_versao, entrada_hash, entrada)"
+        " VALUES (%s, %s, %s, 'm', '1', %s, %s::jsonb)",
+        (tipo, recorte, texto, hash_entrada, entrada),
+    )
+
+
+def pt(valor, casas=1) -> str:
+    return f"{valor:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def texto_valido(entrada: dict, corpo: dict) -> str:
+    topo = entrada["ranking"][0]
+    termometro = entrada["termometro"]
+    return (
+        f"Em {entrada['recorte']['nome']}, {topo['nome']} lidera com nota final {pt(topo['nota_final'])} e "
+        f"{pt(topo['indicadores']['populacao'], 0)} habitantes, entre {entrada['municipios_elegiveis']} cidades. "
+        f"O termômetro diz {termometro['veredito']}, com {termometro['favoraveis']} sinal favorável de "
+        f"{termometro['total_sinais']}."
+    )
+
+
+def simular_api(mock_http, gerar=texto_valido, status=200):
+    """Registra o POST da API; ``gerar(entrada, corpo)`` escreve o texto. Devolve a lista de corpos recebidos."""
+    recebidos: list[dict] = []
+
+    def callback(request):
+        corpo = json.loads(request.body)
+        entrada = json.loads(corpo["messages"][0]["content"].split("\n", 1)[1])
+        recebidos.append(corpo)
+        if status != 200:
+            return (status, {}, json.dumps({"type": "error", "error": {"type": "x"}}))
+        return (200, {}, json.dumps(resposta_api(gerar(entrada, corpo))))
+
+    mock_http.add_callback(responses.POST, URL, callback=callback, content_type="application/json")
+    return recebidos
+
+
+def resumos(conn) -> dict:
+    return {
+        r: (t, h)
+        for r, t, h in conn.execute("SELECT recorte, texto, entrada_hash FROM gold.resumo_ia ORDER BY recorte")
+    }
+
+
+def test_entrada_do_recorte_vem_so_da_gold(gold):
+    entrada = resumo_ia.montar_entrada(gold, "uf", "MG")
+    assert entrada["recorte"] == {"tipo": "uf", "nome": "MG"}
+    assert entrada["municipios_elegiveis"] == 6
+    assert entrada["faixa_populacao"] == {"minima": 100000, "maxima": 500000, "minima_mil": 100, "maxima_mil": 500}
+    assert entrada["referencia"] == {
+        "ano_populacao": 2026, "ano_pib": 2023, "janela_pop": "Censo 2022 → 2026", "janela_pib": "2020 → 2023",
+    }  # fmt: skip
+    assert sum(entrada["pesos_pct"].values()) == 100  # de gold.pesos_ranking
+    assert [c["posicao"] for c in entrada["ranking"]] == [1, 2, 3, 4, 5]  # top 5, não 6
+    topo = entrada["ranking"][0]
+    assert topo["nome"] == "Sete Lagoas"
+    assert set(topo) == {"posicao", "nome", "uf", "nota_final", "notas", "contribuicoes", "indicadores"}
+    assert set(topo["notas"]) == set(topo["contribuicoes"]) == set(entrada["pesos_pct"])
+    assert topo["indicadores"]["populacao"] == 300000
+    assert sum(topo["contribuicoes"].values()) == pytest.approx(topo["nota_final"], abs=0.011)
+    termometro = entrada["termometro"]
+    assert termometro["veredito"] == "Expandir com cautela" and termometro["total_sinais"] == 3
+    assert termometro["sinais"] == [  # só a classificação: valor e variação mudam todo dia útil (dólar)
+        {"indicador": "dolar", "sinal": "neutro"},
+        {"indicador": "ipca_12m", "sinal": "neutro"},
+        {"indicador": "selic", "sinal": "favoravel"},
+    ]
+    json.dumps(entrada)  # serializável
+
+
+def test_entrada_com_valores_do_termometro_quando_ligado(gold, monkeypatch):
+    monkeypatch.setattr(resumo_ia, "TERMOMETRO_COM_VALORES", True)
+    sinais = resumo_ia.montar_entrada(gold, "brasil", "BR")["termometro"]["sinais"]
+    selic = next(s for s in sinais if s["indicador"] == "selic")
+    assert selic == {
+        "indicador": "selic", "sinal": "favoravel", "valor_atual": 13.75, "variacao": -0.75, "unidade_variacao": "p.p.",
+    }  # fmt: skip
+
+
+def test_entrada_de_regiao_usa_o_nome_e_recorte_sem_elegiveis_e_none(gold):
+    assert resumo_ia.montar_entrada(gold, "regiao", "SE")["recorte"] == {"tipo": "regiao", "nome": "Sudeste"}
+    assert resumo_ia.montar_entrada(gold, "brasil", "BR")["recorte"]["nome"] == "Brasil"
+    assert resumo_ia.montar_entrada(gold, "uf", "DF") is None
+
+
+def test_lista_os_recortes_da_gold(gold):
+    assert resumo_ia.listar_recortes(gold) == [
+        ("brasil", "BR"), ("regiao", "CO"), ("regiao", "SE"), ("uf", "DF"), ("uf", "MG"), ("uf", "SP"),
+    ]  # fmt: skip
+
+
+def test_gera_grava_e_so_chama_a_ia_quando_o_hash_muda(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http)
+    primeira = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m1", prompt=PROMPT, sessao=sessao)
+    assert (primeira.gerados, primeira.inalterados, primeira.sem_elegiveis) == (4, 0, 2)
+    assert not primeira.houve_falha and len(recebidos) == 4
+    assert set(resumos(gold)) == RECORTES_COM_RANKING
+    linha = gold.execute(
+        "SELECT texto, modelo, prompt_versao, entrada FROM gold.resumo_ia WHERE recorte = 'MG'"
+    ).fetchone()
+    assert linha[0].startswith("Em MG, Sete Lagoas lidera") and linha[1] == "m1" and linha[2] == "7"
+    assert linha[3] == resumo_ia.montar_entrada(gold, "uf", "MG")  # exatamente o que a IA recebeu
+
+    segunda = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m1", prompt=PROMPT, sessao=sessao)
+    assert (segunda.gerados, segunda.inalterados) == (0, 4) and len(recebidos) == 4  # mesma entrada: sem chamada
+
+    modelo_novo = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m2", prompt=PROMPT, sessao=sessao)
+    assert modelo_novo.gerados == 4 and len(recebidos) == 8  # modelo novo: regenera todos
+
+    prompt_novo = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m2", prompt=Prompt("8", "outro"), sessao=sessao)
+    assert prompt_novo.gerados == 4 and len(recebidos) == 12  # versão nova do prompt: idem
+
+
+def test_entrada_nova_chama_a_ia_so_dos_recortes_afetados(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http)
+    resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    gold.execute("UPDATE gold.ranking_expansao SET score = score - 1 WHERE recorte = 'SP'")
+    resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert (resultado.gerados, resultado.inalterados) == (1, 3) and len(recebidos) == 5
+    assert '"nome":"SP"' in recebidos[-1]["messages"][0]["content"]
+
+
+def test_numero_inventado_nao_publica_mantem_o_anterior_e_tenta_de_novo(gold, mock_http, sessao):
+    inserir_resumo(gold, "uf", "MG", "Resumo antigo.", "hash-antigo", '{"ranking": []}')
+    recebidos = simular_api(mock_http, gerar=lambda e, c: "A nota é 999,9 em " + e["recorte"]["nome"] + ".")
+    resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert resultado.gerados == 0 and resultado.houve_falha
+    assert set(resultado.falhas_validacao) == {"brasil:BR", "regiao:SE", "uf:MG", "uf:SP"}
+    assert resultado.falhas_validacao["uf:MG"] == ["999,9"]
+    assert len(recebidos) == 8  # 2 tentativas por recorte
+    assert [m["role"] for m in recebidos[1]["messages"]] == ["user", "assistant", "user"]
+    assert "999,9" in recebidos[1]["messages"][2]["content"]  # a 2ª tentativa recebe os números reprovados
+    assert resumos(gold) == {"MG": ("Resumo antigo.", "hash-antigo")}  # nada publicado; o antigo fica
+
+
+def test_segunda_tentativa_corrige_e_publica(gold, mock_http, sessao):
+    def gerar(entrada, corpo):
+        return "Nota 999." if len(corpo["messages"]) == 1 else texto_valido(entrada, corpo)
+
+    recebidos = simular_api(mock_http, gerar=gerar)
+    resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert resultado.gerados == 4 and not resultado.houve_falha and len(recebidos) == 8
+
+
+def test_recorte_sem_elegiveis_nao_tem_resumo_e_apaga_o_antigo(gold, mock_http, sessao):
+    inserir_resumo(gold, "uf", "DF", "velho")
+    simular_api(mock_http)
+    resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert "DF" not in resumos(gold) and "CO" not in resumos(gold)
+
+
+def test_falha_da_api_nao_levanta_e_para_depois_de_tres_seguidas(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http, status=500)
+    resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert resultado.gerados == 0 and len(resultado.falhas_api) == 3
+    assert "3 falhas seguidas" in resultado.interrompido
+    assert len(recebidos) == 3 * (1 + http.TENTATIVAS)  # cada chamada com os retries do http.py
+    assert resumos(gold) == {}
+
+
+def test_chave_recusada_interrompe_logo(gold, mock_http, sessao):
+    recebidos = simular_api(mock_http, status=401)
+    resultado = resumo_ia.gerar_resumos(gold, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert len(recebidos) == 1 and "chave recusada" in resultado.interrompido
+    assert CHAVE not in json.dumps(resultado.falhas_api)
+
+
+def checagens(conn, execucao_id) -> list:
+    return conn.execute(
+        "SELECT camada, checagem, bloqueante, passou, detalhe FROM ops.checagem_qualidade WHERE execucao_id = %s",
+        (execucao_id,),
+    ).fetchall()
+
+
+def etapas_resumo(conn, execucao_id) -> list:
+    return conn.execute(
+        "SELECT camada, status, linhas_inseridas, detalhe FROM ops.execucao_etapa"
+        " WHERE execucao_id = %s AND tabela = 'resumo_ia'",
+        (execucao_id,),
+    ).fetchall()
+
+
+def test_sem_chave_pula_sem_chamar_a_api_nem_registrar(gold, mock_http):
+    execucao_id = nova_execucao(gold)
+    assert resumo_ia.executar(gold, execucao_id) is None  # mock_http sem rota: qualquer chamada quebraria
+    assert resumos(gold) == {} and etapas_resumo(gold, execucao_id) == [] and checagens(gold, execucao_id) == []
+
+
+def test_executar_registra_etapa_e_checagem_aprovada(gold, mock_http, sessao, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    simular_api(mock_http)
+    execucao_id = nova_execucao(gold)
+    resumo_ia.executar(gold, execucao_id, sessao=sessao)
+    [(camada, status, inseridas, detalhe)] = etapas_resumo(gold, execucao_id)
+    assert (camada, status, inseridas) == ("gold", "sucesso", 4)
+    assert "4 gerado(s)" in detalhe and "2 sem elegíveis" in detalhe and "prompt v1" in detalhe
+    assert checagens(gold, execucao_id) == [("gold", "resumo_ia_numeros", False, True, None)]
+    # 2ª execução, nada mudou: etapa de sucesso sem chamada e sem nova checagem
+    segunda = nova_execucao(gold)
+    resumo_ia.executar(gold, segunda, sessao=sessao)
+    assert etapas_resumo(gold, segunda)[0][2] == 0 and checagens(gold, segunda) == []
+
+
+def test_numero_reprovado_grava_checagem_nao_bloqueante(gold, mock_http, sessao, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    simular_api(mock_http, gerar=lambda e, c: "Nota 999.")
+    execucao_id = nova_execucao(gold)
+    resumo_ia.executar(gold, execucao_id, sessao=sessao)
+    [(camada, checagem, bloqueante, passou, detalhe)] = checagens(gold, execucao_id)
+    assert (camada, checagem, bloqueante, passou) == ("gold", "resumo_ia_numeros", False, False)
+    assert "uf:MG: 999" in detalhe
+    assert etapas_resumo(gold, execucao_id)[0][1] == "falha"
+    assert resumos(gold) == {}
+
+
+def test_erro_inesperado_nao_derruba_o_passo(gold, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setattr(resumo_ia, "gerar_resumos", lambda *a, **k: 1 / 0)
+    execucao_id = nova_execucao(gold)
+    assert resumo_ia.executar(gold, execucao_id) is None
+    [(_, status, _, detalhe)] = etapas_resumo(gold, execucao_id)
+    assert status == "falha" and "ZeroDivisionError" in detalhe
+
+
+def test_erro_de_sql_no_resumo_nao_envenena_a_transacao_de_quem_chama(gold, monkeypatch):
+    """Um erro de SQL dentro do passo é desfeito no savepoint: a falha é registrada e a conexão segue usável."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setattr(resumo_ia, "gerar_resumos", lambda conn, *a, **k: conn.execute("SELECT * FROM tabela_que_nao_existe"))
+    execucao_id = nova_execucao(gold)
+    assert resumo_ia.executar(gold, execucao_id) is None
+    [(_, status, _, detalhe)] = etapas_resumo(gold, execucao_id)
+    assert status == "falha" and "UndefinedTable" in detalhe
+    assert gold.execute("SELECT 1").fetchone() == (1,)
+
+
+def test_pipeline_com_api_fora_nao_muda_o_status_da_execucao(gold, mock_http, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
+    monkeypatch.setattr(pipeline, "executar_transformacao", lambda *a, **k: False)
+    simular_api(mock_http, status=401)
+    resultado = pipeline.executar(gold, "bcb", gatilho="manual", pausa=0)
+    status = gold.execute("SELECT status FROM ops.execucao WHERE execucao_id = %s", (resultado.execucao_id,)).fetchone()
+    assert resultado.status == "sucesso" and status[0] == "sucesso"
+    assert etapas_resumo(gold, resultado.execucao_id)[0][1] == "falha"
+
+
+def test_pipeline_nao_gera_resumo_se_a_gold_nao_foi_reconstruida(gold, mock_http, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", CHAVE)
+    monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
+    monkeypatch.setattr(pipeline, "executar_transformacao", lambda *a, **k: True)  # checagem bloqueante falhou
+    resultado = pipeline.executar(gold, "bcb", gatilho="manual", pausa=0)  # sem rota no mock: chamar quebraria
+    assert resultado.status == "parcial" and etapas_resumo(gold, resultado.execucao_id) == []
+
+
+def test_gold_rebuild_nao_trunca_o_resumo(gold):
+    inserir_resumo(gold, "uf", "MG", "texto")
+    runner.executar_pasta(gold, "20_gold", {"execucao_id": nova_execucao(gold)})
+    assert resumos(gold) == {"MG": ("texto", "h")}
+
+
+def test_radar_app_le_o_resumo_e_nao_escreve(gold):
+    inserir_resumo(gold, "uf", "MG", "texto", entrada='{"a": 1}')
+    with como_radar_app(gold):
+        assert gold.execute("SELECT texto, entrada FROM gold.resumo_ia").fetchone() == ("texto", {"a": 1})
+    for comando in (
+        "UPDATE gold.resumo_ia SET texto = 'x'",
+        "DELETE FROM gold.resumo_ia",
+        "INSERT INTO gold.resumo_ia VALUES ('uf', 'SP', 't', 'm', '1', 'h', '{}'::jsonb)",
+    ):
+        with pytest.raises(psycopg.Error), como_radar_app(gold):
+            gold.execute(comando)
+
+
+def test_ddl_do_resumo_e_idempotente_e_valida_o_tipo_do_recorte(conn_teste):
+    arquivo = runner.PASTA_SQL / runner.PASTA_DDL / "14_resumo_ia.sql"
+    conn_teste.execute(arquivo.read_text(encoding="utf-8"))
+    conn_teste.execute(arquivo.read_text(encoding="utf-8"))
+    with pytest.raises(psycopg.errors.CheckViolation):
+        conn_teste.execute("INSERT INTO gold.resumo_ia VALUES ('cidade', 'X', 't', 'm', '1', 'h', '{}'::jsonb)")

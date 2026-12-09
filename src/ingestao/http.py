@@ -9,6 +9,11 @@ determinístico; quem chama bissecta a partição (spec.md §6.1).
 
 Backoff: o urllib3 2.x dorme ``backoff_factor * 2**(n-1)`` e não dorme antes da
 primeira repetição. Com ``backoff_factor=1`` as esperas são 0, 2 e 4 s.
+
+``postar_json`` (spec.md §6.3, §11.1) é o ``POST`` das APIs de IA: sessão própria
+(``criar_sessao_api``) que repete também 500 e 529 (sobrecarga da Anthropic), porque lá o 500
+é transitório. O cabeçalho ``Retry-After`` é respeitado pelo urllib3 em 429 e 503. Os cabeçalhos
+(com a chave da API) nunca entram em log, em ``ErroColeta`` nem em mensagem de erro.
 """
 
 import hashlib
@@ -28,6 +33,7 @@ logger = logging.getLogger(__name__)
 TENTATIVAS = 3
 BACKOFF_FATOR = 1.0
 STATUS_REPETIVEIS = (429, 502, 503, 504)
+STATUS_REPETIVEIS_API = (429, 500, 502, 503, 504, 529)
 TAMANHO_MAX_MENSAGEM = 300
 
 
@@ -71,6 +77,21 @@ def criar_sessao(backoff_fator: float = BACKOFF_FATOR) -> requests.Session:
     return sessao
 
 
+def criar_sessao_api(backoff_fator: float = BACKOFF_FATOR) -> requests.Session:
+    """Sessão para ``POST`` em APIs de IA: repete 429/500/502/503/504/529 (mesmo backoff)."""
+    retry = Retry(
+        total=TENTATIVAS,
+        backoff_factor=backoff_fator,
+        status_forcelist=STATUS_REPETIVEIS_API,
+        allowed_methods=frozenset({"POST"}),
+        raise_on_status=False,
+    )
+    sessao = requests.Session()
+    sessao.mount("https://", HTTPAdapter(max_retries=retry))
+    sessao.mount("http://", HTTPAdapter(max_retries=retry))
+    return sessao
+
+
 def extrair_mensagem(resposta: requests.Response) -> str:
     """Mensagem de erro da API (corpo da resposta), truncada; cai no motivo HTTP."""
     texto = (resposta.text or "").strip()
@@ -87,11 +108,41 @@ def obter_json(
     timeout: float | None = None,
 ) -> RespostaJson:
     """GET que devolve o JSON; qualquer falha vira ``ErroColeta``."""
-    sessao = sessao or criar_sessao()
+    return _requisitar_json("GET", url, params=params, sessao=sessao or criar_sessao(), timeout=timeout)
+
+
+def postar_json(
+    url: str,
+    corpo: dict[str, Any],
+    *,
+    headers: dict[str, str] | None = None,
+    sessao: requests.Session | None = None,
+    timeout: float | None = None,
+) -> RespostaJson:
+    """POST com corpo JSON que devolve o JSON; qualquer falha vira ``ErroColeta``.
+
+    ``headers`` pode levar a chave da API: ela só viaja na requisição e nunca é gravada em log
+    nem em exceção.
+    """
+    return _requisitar_json(
+        "POST", url, corpo=corpo, headers=headers, sessao=sessao or criar_sessao_api(), timeout=timeout
+    )
+
+
+def _requisitar_json(
+    metodo: str,
+    url: str,
+    *,
+    sessao: requests.Session,
+    timeout: float | None,
+    params: dict[str, Any] | None = None,
+    corpo: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> RespostaJson:
     timeout = config.HTTP_TIMEOUT if timeout is None else timeout
     inicio = time.monotonic()
     try:
-        resposta = sessao.get(url, params=params, timeout=timeout)
+        resposta = sessao.request(metodo, url, params=params, json=corpo, headers=headers, timeout=timeout)
         resposta.raise_for_status()
         dados = resposta.json()
     except requests.HTTPError as erro:
@@ -107,7 +158,7 @@ def obter_json(
         status = resposta.status_code if "resposta" in locals() else None
         raise ErroColeta(url, status, f"{type(erro).__name__}: {erro}"[:TAMANHO_MAX_MENSAGEM]) from erro
     duracao = time.monotonic() - inicio
-    logger.info("GET %s -> %s em %.2f s", resposta.url, resposta.status_code, duracao)
+    logger.info("%s %s -> %s em %.2f s", metodo, resposta.url, resposta.status_code, duracao)
     return RespostaJson(
         url=resposta.url,
         http_status=resposta.status_code,

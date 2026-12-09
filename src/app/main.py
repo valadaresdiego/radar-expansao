@@ -73,6 +73,25 @@ def renderizar_veredito() -> None:
     )
 
 
+def resumo_vale_para(resumo: dict, ranking: pd.DataFrame) -> bool:
+    """O resumo só vale se as cidades que ele recebeu são as do top 5 atual (gold nova, IA que falhou)."""
+    antigos = [c.get("nome") for c in (resumo.get("entrada") or {}).get("ranking", [])]
+    return antigos == list(ranking.head(TOP_N)["nome"])
+
+
+def renderizar_resumo_ia(filtros: componentes.Filtros, ranking: pd.DataFrame) -> None:
+    """Resumo por IA do recorte (PRD R15): só na faixa padrão, com selo e data; sem resumo, nada aparece."""
+    if not filtros.faixa_padrao:
+        return
+    resumo = dados.ler_resumo_ia(*filtros.recorte)
+    if resumo is None or not resumo_vale_para(resumo, ranking):
+        return
+    with st.container(border=True):
+        st.markdown(resumo["texto"].replace("$", r"\$"))  # "$" abriria uma fórmula (LaTeX) no Markdown
+        gerado_em = componentes.formatar_data_hora(resumo["gerado_em"])
+        st.caption(f":violet-badge[:material/auto_awesome: Gerado por IA] em {gerado_em}")
+
+
 def renderizar_pesos() -> None:
     pesos = dados.ler_pesos()
     if pesos.empty:
@@ -97,6 +116,7 @@ def renderizar_top(filtros: componentes.Filtros) -> None:
         componentes.renderizar_filtro_vazio()
         return
 
+    renderizar_resumo_ia(filtros, ranking)
     for _, linha in ranking.head(TOP_N).iterrows():
         with st.container(border=True):
             c_pos, c_nome, c_nota, c_motivo = st.columns([1, 4, 2, 6], vertical_alignment="center")

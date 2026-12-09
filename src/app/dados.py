@@ -543,3 +543,29 @@ def ler_malha(uf: str | None = None, regiao: str | None = None) -> pd.DataFrame:
     Município sem malha não aparece; tabela vazia (malha ainda não carregada) → DataFrame vazio.
     """
     return executar_consulta(SQL_MALHA, {"uf": uf, "regiao": regiao})
+
+
+# --- Resumo por IA (issue #40, PRD R15) ----------------------------------------------------
+
+SQL_RESUMO_IA = """
+SELECT texto, modelo, prompt_versao, entrada, gerado_em
+FROM gold.resumo_ia
+WHERE recorte_tipo = %(recorte_tipo)s AND recorte = %(recorte)s
+"""
+
+
+@st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
+def ler_resumo_ia(recorte_tipo: str, recorte: str) -> dict | None:
+    """Resumo gerado por IA de um recorte da faixa padrão (``gold.resumo_ia``), ou ``None``.
+
+    Colunas: ``texto``, ``modelo``, ``prompt_versao``, ``entrada`` (o JSON que a IA recebeu) e
+    ``gerado_em``. ``None`` se o recorte não tem resumo (sem chave de API no pipeline, sem elegíveis,
+    número reprovado na validação) ou se a tabela ainda não existe (DDL por aplicar): o resumo é um
+    complemento e nunca derruba a página.
+    """
+    try:
+        df = executar_consulta(SQL_RESUMO_IA, {"recorte_tipo": recorte_tipo, "recorte": recorte})
+    except psycopg.errors.UndefinedTable:
+        log.warning("gold.resumo_ia ainda não existe: aplique a DDL (runner --ddl)")
+        return None
+    return montar_registro(df)
