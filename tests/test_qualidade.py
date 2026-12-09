@@ -357,6 +357,22 @@ def test_mes_faltando_no_ipca_alerta(conn_cenario, silver_ok):
     assert "ipca_mensal: 1 mês(es) faltando (2022-06)" in resultado["ipca_sem_mes_faltando"][3]
 
 
+def test_tolerancia_ignora_linhas_com_valor_nulo_antes_do_ultimo_ano(conn_cenario, silver_ok):
+    # Caso real de produção (issue #98): a 6579 devolve 5101837 desde 2001 com "..." antes de 2024,
+    # o que vira linhas com valor NULL na silver. Linha sem valor não é dado: a ausência continua tolerada.
+    conn_cenario.execute(
+        "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
+        " SELECT %s, ano, 'populacao_estimada', NULL FROM generate_series(2001, 2021) AS ano"
+        " ON CONFLICT (municipio_id, ano, indicador) DO NOTHING",
+        (BOA_ESPERANCA,),
+    )
+
+    resultado = rodar_checagens(conn_cenario, silver_ok)
+
+    assert passou(resultado, "particao_municipios_completos"), resultado["particao_municipios_completos"][3]
+    assert "2 ausência(s) tolerada(s)" in resultado["particao_municipios_completos"][3]
+
+
 def test_municipio_ausente_da_resposta_com_dado_antigo_alerta(conn_cenario, silver_ok):
     # Existe na dimensão e tem dado até o último ano do agregado, mas nenhuma partição o devolveu.
     conn_cenario.execute(

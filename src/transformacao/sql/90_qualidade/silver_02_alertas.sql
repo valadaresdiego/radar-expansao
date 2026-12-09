@@ -108,9 +108,11 @@ esperados AS (
 ),
 ausentes AS (
     SELECT e.agregado, e.uf_id, e.municipio_id,
+           -- Só valor não nulo conta como dado: a 6579 devolve anos antigos com "..." (NULL na silver)
+           -- para municípios que ainda não existiam, como 5101837 (issue #98).
            e.ultimo_ano IS NOT NULL AND NOT EXISTS (
                SELECT 1 FROM silver.fato_indicador_municipal AS f
-               WHERE f.municipio_id = e.municipio_id AND f.ano <= e.ultimo_ano
+               WHERE f.municipio_id = e.municipio_id AND f.ano <= e.ultimo_ano AND f.valor IS NOT NULL
            ) AS tolerado
     FROM esperados AS e
     WHERE NOT EXISTS (
@@ -184,7 +186,7 @@ resultados (camada, checagem, passou, detalhe) AS (
                 THEN 'sem agregado municipal em dim_indicador ou sem municípios em dim_municipio'
                 WHEN v.grupos_divergentes = 0
                 THEN 'municípios retornados = dim_municipio em todos os (agregado, UF); '
-                     || v.tolerados || ' ausência(s) tolerada(s) por município sem dado até o último ano do agregado'
+                     || v.tolerados || ' ausência(s) tolerada(s) por município sem valor até o último ano do agregado'
                 ELSE v.grupos_divergentes || ' (agregado, UF) divergente(s): ' || v.descricao END
     FROM validacao AS v
 )
