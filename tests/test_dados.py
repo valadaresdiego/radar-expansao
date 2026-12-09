@@ -163,6 +163,8 @@ def test_ranking_e_fn_ranking_tem_as_mesmas_colunas():
         (lambda: dados.ler_recortes(), "SQL_RECORTES", None),
         (lambda: dados.ler_regiao_pib_alto(), "SQL_REGIAO_PIB_ALTO", None),
         (lambda: dados.ler_fontes_macro(), "SQL_FONTES_MACRO", None),
+        (lambda: dados.ler_serie_municipio("3106200"), "SQL_SERIE_MUNICIPIO", {"municipio_id": "3106200"}),
+        (lambda: dados.ler_percentis_municipio("3106200"), "SQL_PERCENTIS_MUNICIPIO", {"municipio_id": "3106200"}),
     ],
 )
 def test_funcoes_passam_valores_como_parametros(consultas, chamada, sql, params):
@@ -245,7 +247,7 @@ def como_radar_app(conn):
 def gold_sintetica(conn_teste, monkeypatch):
     """Gold e ops sintéticas; ``dados.executar_consulta`` passa a rodar em conn_teste como radar_app."""
     for tabela in ("gold.indicadores_municipio", "gold.ranking_expansao", "gold.contexto_macro",
-                   "gold.termometro_sinal", "gold.termometro_veredito", "ops.execucao"):
+                   "gold.termometro_sinal", "gold.termometro_veredito", "gold.serie_municipio", "ops.execucao"):
         if conn_teste.execute(f"SELECT count(*) FROM {tabela}").fetchone()[0]:
             pytest.skip(f"{tabela} do banco de teste não está vazia")
 
@@ -370,6 +372,25 @@ def test_posicoes_do_municipio(gold_sintetica):
     assert list(posicoes["recorte_tipo"]) == ["uf", "regiao", "brasil"]
     assert posicoes.iloc[0][["posicao", "total_recorte"]].tolist() == [1, 2]
     assert dados.ler_posicoes_municipio(MG_SEM_DADOS).empty
+
+
+def test_serie_e_percentis_do_municipio_como_radar_app(gold_sintetica):
+    gold_sintetica.execute(
+        "INSERT INTO gold.serie_municipio (municipio_id, ano, populacao, origem_populacao, base_populacao,"
+        " pib_mil_reais, pib_per_capita, pib_pc_uf) VALUES"
+        " (%s, 2023, 301000, 'interpolada', 'Censo 2022', 9030000, 30000, 25000),"
+        " (%s, 2022, 300000, 'censo', 'Censo 2022', NULL, NULL, NULL)",
+        (MG_A, MG_A),
+    )
+    serie = dados.ler_serie_municipio(MG_A)
+    assert serie["ano"].tolist() == [2022, 2023]
+    assert serie.iloc[1][["populacao", "origem_populacao", "pib_per_capita", "pib_pc_uf"]].tolist() == [301000, "interpolada", 30000.0, 25000.0]
+    assert pd.isna(serie.iloc[0]["pib_per_capita"])  # ausente, nunca zero
+    assert dados.ler_serie_municipio(MG_SEM_DADOS).empty
+    percentis = dados.ler_percentis_municipio(MG_A)
+    assert list(percentis["recorte_tipo"]) == ["uf", "regiao", "brasil"]
+    assert percentis.iloc[0]["pctl_populacao"] > 0
+    assert dados.ler_percentis_municipio(MG_SEM_DADOS).empty
 
 
 def test_regiao_pib_alto_e_corte(gold_sintetica):

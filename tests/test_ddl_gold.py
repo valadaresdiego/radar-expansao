@@ -85,6 +85,17 @@ COLUNAS_GOLD = {
         "veredito": "text",
         "calculado_em": "timestamp with time zone",
     },
+    "serie_municipio": {
+        "municipio_id": "character",
+        "ano": "smallint",
+        "populacao": "integer",
+        "origem_populacao": "text",
+        "base_populacao": "text",
+        "pib_mil_reais": "numeric",
+        "pib_per_capita": "numeric",
+        "pib_pc_uf": "numeric",
+        "atualizado_em": "timestamp with time zone",
+    },
 }
 
 PRECISOES = {
@@ -94,6 +105,9 @@ PRECISOES = {
     "indicadores_municipio.cresc_real_pib_pc_pct": "8,4",
     "indicadores_municipio.pib_pc_uf": "14,2",
     "pesos_ranking.peso": "5,4",
+    "serie_municipio.pib_mil_reais": "18,2",
+    "serie_municipio.pib_per_capita": "14,2",
+    "serie_municipio.pib_pc_uf": "14,2",
     **{
         f"ranking_expansao.{c}": "6,2"
         for c in (
@@ -106,6 +120,7 @@ PRECISOES = {
 
 PKS = {
     "indicadores_municipio": ["municipio_id"],
+    "serie_municipio": ["municipio_id", "ano"],
     "pesos_ranking": ["vertical", "criterio"],
     "ranking_expansao": ["recorte_tipo", "recorte", "municipio_id"],
     "contexto_macro": ["mes"],
@@ -196,7 +211,11 @@ def test_precisao_escala_e_char7(conn_teste):
             " WHERE table_schema = 'gold' AND data_type IN ('character', 'character varying')"
         ).fetchall()
     )
-    assert tamanhos == {"indicadores_municipio.municipio_id": 7, "ranking_expansao.municipio_id": 7}
+    assert tamanhos == {
+        "indicadores_municipio.municipio_id": 7,
+        "ranking_expansao.municipio_id": 7,
+        "serie_municipio.municipio_id": 7,
+    }
 
 
 def test_chaves_primarias(conn_teste):

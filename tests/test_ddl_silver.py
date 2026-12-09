@@ -149,6 +149,7 @@ def test_precisao_dos_valores_e_chaves(conn_teste):
         "dim_uf.sigla": 2,
         "dim_municipio.municipio_id": 7,
         "fato_indicador_municipal.municipio_id": 7,
+        "vw_populacao_municipio_ano.municipio_id": 7,  # view da regra de população (#39); information_schema lista views
     }
     pks = {
         linha[0]: linha[1]

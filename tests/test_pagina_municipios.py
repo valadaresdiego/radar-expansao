@@ -1,9 +1,12 @@
 """Página Municípios (issue #28) renderizada com ``AppTest`` e dados falsos, sem rede nem banco."""
 
+import base64
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
+import plotly.io
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -61,6 +64,29 @@ POSICOES = {
 }
 
 
+COLUNAS_SERIE = ["ano", "populacao", "origem_populacao", "base_populacao", "pib_mil_reais", "pib_per_capita", "pib_pc_uf"]
+PRE, POS = "projeção anterior ao Censo 2022", "Censo 2022"
+SERIE = {
+    "3136702": pd.DataFrame(
+        [
+            (2020, 440000, "estimativa", PRE, 9000000.0, 20454.55, 24000.0),
+            (2022, 445000, "censo", POS, None, None, None),
+            (2023, 447000, "interpolada", POS, 11175000.0, 25000.0, 27000.0),
+            (2024, 449000, "estimativa", POS, None, None, None),
+        ],
+        columns=COLUNAS_SERIE,
+    ),
+}
+PERCENTIS = {
+    "3136702": pd.DataFrame(
+        {
+            "recorte_tipo": ["uf", "brasil"], "recorte": ["MG", "BR"], "pctl_populacao": [90.0, 80.0],
+            "pctl_pib_pc": [55.5, 60.0], "pctl_cresc_pop": [None, 40.0], "pctl_dinamismo": [10.0, 20.0],
+        }
+    ),
+}
+
+
 @pytest.fixture(autouse=True)
 def limpar_cache():
     st.cache_data.clear()
@@ -88,6 +114,10 @@ def app_falso(monkeypatch):
             return df
         if sql == dados.SQL_POSICOES_MUNICIPIO:
             return POSICOES.get(params["municipio_id"], pd.DataFrame(columns=["recorte_tipo", "recorte", "posicao", "score", "total_recorte"]))
+        if sql == dados.SQL_SERIE_MUNICIPIO:
+            return SERIE.get(params["municipio_id"], pd.DataFrame(columns=COLUNAS_SERIE))
+        if sql == dados.SQL_PERCENTIS_MUNICIPIO:
+            return PERCENTIS.get(params["municipio_id"], pd.DataFrame(columns=["recorte_tipo", "recorte", "pctl_populacao", "pctl_pib_pc", "pctl_cresc_pop", "pctl_dinamismo"]))
         raise AssertionError(f"consulta inesperada: {sql[:60]}")
 
     monkeypatch.setattr(dados, "executar_consulta", executar)
@@ -186,3 +216,52 @@ def test_municipio_elegivel_fora_da_faixa_explica_o_motivo(app_falso):
     escolha = next(s for s in app.selectbox if s.label == "Município selecionado")
     escolha.set_value("3170206").run()
     assert any("Fora do ranking da faixa padrão" in i.value for i in app.info)
+
+
+def valores(y) -> list:
+    """``y`` de um traço plotly lido do JSON: lista simples ou ``{"dtype", "bdata"}`` (binário)."""
+    if isinstance(y, dict):
+        return np.frombuffer(base64.b64decode(y["bdata"]), dtype=np.dtype(y["dtype"])).tolist()
+    return list(y)
+
+
+def selecionar(app, municipio_id):
+    escolha = next(s for s in app.selectbox if s.label == "Município selecionado")
+    escolha.set_value(municipio_id).run()
+    assert not app.exception
+    return app
+
+
+def test_ficha_mostra_graficos_de_populacao_e_pib_com_quebra_de_base(app_falso):
+    app = selecionar(rodar(), "3136702")
+    graficos = app.get("plotly_chart")
+    assert len(graficos) == 2
+    populacao, pib = (plotly.io.from_json(g.proto.spec) for g in graficos)
+    assert valores(populacao.data[0].y) == [440000, 445000, 447000, 449000]
+    assert {t.name for t in populacao.data if t.mode == "markers"} == {"Estimativa", "Censo", "Interpolada"}
+    assert [a.text for a in populacao.layout.annotations] == ["Quebra de base: Censo 2022"]
+    assert populacao.layout.shapes[0].x0 == 2022  # ano do Censo = primeiro ano da base nova
+    assert [t.name for t in pib.data] == ["Município", "Média da UF MG"]
+    assert valores(pib.data[0].y) == [20454.55, 25000.0]  # anos sem PIB não viram zero
+
+
+def test_ficha_mostra_percentis_e_comparacao_com_a_uf(app_falso):
+    app = selecionar(rodar(), "3136702")
+    tabelas = [d.value for d in app.dataframe]
+    percentis = tabelas[-1]
+    assert list(percentis.columns) == ["Na UF", "No Brasil"]
+    assert percentis.loc["Tamanho de mercado", "Na UF"] == "P90"
+    assert percentis.loc["Crescimento populacional", "Na UF"] == "—"  # ausente, nunca zero
+    metricas = {m.label: m.value for m in app.metric}
+    assert metricas["PIB per capita do município"] == "R$ 25.000"
+    assert metricas["PIB per capita médio da UF"] == "R$ 30.000"
+    assert metricas["Diferença para a UF"] == "-16,7%"
+    legendas = [c.value for c in app.caption]
+    assert "Fonte: IBGE, tabela 5938, PIB 2023 · ano 2023" in legendas
+
+
+def test_municipio_sem_serie_mostra_mensagem_sem_quebrar(app_falso):
+    app = selecionar(rodar(), "3118601")  # Contagem: sem série nem percentis nos dados falsos
+    assert any("Sem série histórica" in i.value for i in app.info)
+    assert len(app.get("plotly_chart")) == 0
+    assert any("Sem percentis" in c.value for c in app.caption)
