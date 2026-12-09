@@ -113,8 +113,8 @@ def completar_silver(conn) -> None:
         " FROM silver.fato_indicador_municipal WHERE indicador = 'pib' AND ano = 2023 AND valor IS NOT NULL"
     )
     gravar_ipca_silver(conn, IPCA)
-    # Issue #106: depois que o autovacuum vê a silver vazia (todo teste é desfeito), reltuples = 0 e o
-    # planejador escolhe laços aninhados que não terminam. ANALYZE conta as linhas desta transação.
+    # Issue #106: a 10_silver já termina com ANALYZE (90_estatisticas.sql), mas este helper grava linhas
+    # depois dela; o ANALYZE de novo mantém as estatísticas iguais ao que a gold vai ler.
     conn.execute(
         "ANALYZE silver.dim_regiao, silver.dim_uf, silver.dim_municipio, silver.dim_calendario,"
         " silver.fato_indicador_municipal, silver.fato_indicador_macro"

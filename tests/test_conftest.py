@@ -118,3 +118,8 @@ def test_mock_http_responde_o_registrado(mock_http):
 def test_mock_http_bloqueia_requisicao_sem_mock(mock_http):
     with pytest.raises(requests.exceptions.ConnectionError):
         requests.get("https://exemplo.test/sem-mock", timeout=5)
+
+
+def test_conn_teste_tem_teto_por_comando(conn_teste):
+    """Issue #106: comando travado vira ``QueryCanceled`` em vez de parar a suíte."""
+    assert conn_teste.execute("SHOW statement_timeout").fetchone()[0] == "1min"

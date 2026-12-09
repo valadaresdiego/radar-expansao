@@ -362,3 +362,36 @@ def test_indicadores_municipais_nao_entram_no_macro(conn_teste, macro, pop_mg):
     executar(conn_teste, nova_execucao(conn_teste))
     assert contar_macro(conn_teste) == antes
     assert contar_macro(conn_teste, "indicador NOT IN ('ipca_mensal', 'ipca_12m', 'selic_meta', 'dolar')") == 0
+
+
+# --- estatísticas da silver (issue #106) ---
+
+
+def test_estatisticas_rodam_depois_de_todas_as_cargas():
+    nomes = [p.name for p in runner.listar_arquivos(PASTA)]
+    assert nomes[-1] == "90_estatisticas.sql"
+
+
+def test_estatisticas_da_silver_contam_as_linhas_da_carga(conn_teste, carregado, macro):
+    """Toda tabela da silver sai da carga com ``reltuples`` igual às linhas que acabou de receber.
+
+    Os testes são desfeitos, então o autovacuum acha a silver vazia e grava ``reltuples = 0``; sem o
+    ANALYZE da carga, o planejador da gold estima 1 linha e trava em laços aninhados (issue #106).
+    Tabela nova na silver sem ANALYZE também reprova aqui.
+    """
+    tabelas = [
+        t
+        for (t,) in conn_teste.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'silver' ORDER BY tablename"
+        )
+    ]
+    assert "fato_indicador_municipal" in tabelas
+    divergentes = {}
+    for tabela in tabelas:
+        estimadas = conn_teste.execute(
+            "SELECT reltuples FROM pg_class WHERE oid = %s::regclass", (f"silver.{tabela}",)
+        ).fetchone()[0]
+        reais = contar(conn_teste, tabela=tabela)
+        if estimadas != reais:
+            divergentes[tabela] = (estimadas, reais)
+    assert divergentes == {}
