@@ -149,7 +149,12 @@ def montar_mapa(ranking: pd.DataFrame, malha: pd.DataFrame) -> go.Figure:
         return {
             "type": "FeatureCollection",
             "features": [
-                {"type": "Feature", "id": mid, "properties": {}, "geometry": geo}
+                {
+                    "type": "Feature",
+                    "id": mid,
+                    "properties": {},
+                    "geometry": componentes.orientar_geometria_d3(geo),  # anel externo horário (#105)
+                }
                 for mid, geo in zip(linhas["municipio_id"], linhas["geometria"])
             ],
         }

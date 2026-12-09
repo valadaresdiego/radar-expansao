@@ -5,6 +5,7 @@ A malha é feita de quadrados sintéticos (um por município); a malha real é t
 """
 
 import base64
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -211,3 +212,64 @@ def test_todos_fora_do_ranking_ficam_cinza(banco_falso):
     banco_falso["malha"] = fabricar_malha().iloc[NO_RANKING:]  # só os fora do ranking
     figura = mapa(rodar())
     assert [t.name for t in figura.data] == ["Fora do ranking"]
+
+
+# --- Orientação dos anéis (issue #105) ---------------------------------------------------------
+# O IBGE entrega GeoJSON RFC 7946 (anel externo anti-horário); o d3-geo do Plotly quer o externo
+# horário. Anel externo anti-horário vira "o globo menos o município" e pinta o quadro inteiro.
+
+
+def area_com_sinal(anel) -> float:
+    """Fórmula do laço em (lon, lat): > 0 anti-horário, < 0 horário."""
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(anel, anel[1:])) / 2
+
+
+def aneis(geometria: dict) -> list[list]:
+    """Polígonos da geometria, cada um como lista de anéis (o primeiro é o externo)."""
+    if geometria["type"] == "Polygon":
+        return [geometria["coordinates"]]
+    return geometria["coordinates"]
+
+
+def assert_convencao_d3(geometria: dict):
+    for poligono in aneis(geometria):
+        externo, *buracos = poligono
+        assert area_com_sinal(externo) < 0, "anel externo precisa ser horário"
+        assert all(area_com_sinal(b) > 0 for b in buracos), "buraco precisa ser anti-horário"
+
+
+def test_malha_real_do_ibge_vem_anti_horaria_e_sai_horaria():
+    """Fixture real (AC): o IBGE manda o externo anti-horário; a função o inverte."""
+    malha = json.loads((RAIZ / "tests" / "fixtures" / "ibge_malhas_12_ac.json").read_text(encoding="utf-8"))
+    geometrias = [f["geometry"] for f in malha["features"]]
+    assert all(area_com_sinal(p[0]) > 0 for g in geometrias for p in aneis(g))  # premissa da issue
+    for geometria in geometrias:
+        orientada = c.orientar_geometria_d3(geometria)
+        assert_convencao_d3(orientada)
+        assert orientada["type"] == geometria["type"]
+
+
+def test_orientacao_e_idempotente_e_nao_altera_a_entrada():
+    original = quadrado(0)  # anti-horário
+    copia = json.loads(json.dumps(original))
+    uma_vez = c.orientar_geometria_d3(original)
+    assert original == copia  # a geometria em cache não é alterada
+    assert c.orientar_geometria_d3(uma_vez) == uma_vez
+    assert sorted(map(tuple, uma_vez["coordinates"][0])) == sorted(map(tuple, original["coordinates"][0]))
+
+
+def test_buraco_e_multipolygon_seguem_a_convencao_do_d3():
+    externo = [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]  # anti-horário
+    buraco = [[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 1.0], [1.0, 1.0]]  # horário
+    ilha = [[10.0, 0.0], [10.0, 1.0], [11.0, 1.0], [11.0, 0.0], [10.0, 0.0]]  # já horário
+    multi = {"type": "MultiPolygon", "coordinates": [[externo, buraco], [ilha]]}
+    orientada = c.orientar_geometria_d3(multi)
+    assert_convencao_d3(orientada)
+    assert orientada["coordinates"][1][0] == ilha  # o que já está certo não muda
+
+
+def test_figura_do_mapa_leva_os_aneis_na_convencao_do_d3(banco_falso):
+    figura = mapa(rodar())
+    for camada in figura.data:
+        for feature in camada.geojson["features"]:
+            assert_convencao_d3(feature["geometry"])
