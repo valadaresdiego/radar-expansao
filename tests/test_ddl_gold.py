@@ -16,6 +16,14 @@ pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 ARQUIVO_SEED = runner.PASTA_SQL / runner.PASTA_DDL / "07_seed_pesos_ranking.sql"
 
 COLUNAS_GOLD = {
+    "malha_municipio": {
+        "municipio_id": "character",
+        "nome": "text",
+        "uf_sigla": "character",
+        "regiao_sigla": "character varying",
+        "geometria": "jsonb",
+        "atualizado_em": "timestamp with time zone",
+    },
     "indicadores_municipio": {
         "municipio_id": "character",
         "nome": "text",
@@ -119,6 +127,7 @@ PRECISOES = {
 }
 
 PKS = {
+    "malha_municipio": ["municipio_id"],
     "indicadores_municipio": ["municipio_id"],
     "serie_municipio": ["municipio_id", "ano"],
     "pesos_ranking": ["vertical", "criterio"],
@@ -215,6 +224,9 @@ def test_precisao_escala_e_char7(conn_teste):
         "indicadores_municipio.municipio_id": 7,
         "ranking_expansao.municipio_id": 7,
         "serie_municipio.municipio_id": 7,
+        "malha_municipio.municipio_id": 7,
+        "malha_municipio.uf_sigla": 2,
+        "malha_municipio.regiao_sigla": 2,
     }
 
 

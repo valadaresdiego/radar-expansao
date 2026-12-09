@@ -26,6 +26,9 @@ TOP_TABELA = 10
 TOP_DESTAQUE = 5
 TRACO = componentes.TRACO
 
+COR_FORA_DO_RANKING = "#BDBDBD"  # cinza neutro, legível nos temas claro e escuro (mapa, issue #38)
+ALTURA_MAPA = 560
+
 # Uma cor por critério (paleta segura para daltonismo, legível nos temas claro e escuro).
 CORES_CRITERIOS = {
     "populacao": "#4C78A8",
@@ -129,6 +132,78 @@ def montar_tabela_sem_dados(sem_dados: pd.DataFrame) -> pd.DataFrame:
             "Motivo": [m if not componentes.eh_ausente(m) else TRACO for m in sem_dados["motivo_exclusao"]],
         }
     )
+
+
+def montar_mapa(ranking: pd.DataFrame, malha: pd.DataFrame) -> go.Figure:
+    """Choropleth dos municípios da ``malha`` (o recorte do filtro), sem mapa base externo.
+
+    Quem está em ``ranking`` (o mesmo DataFrame da tela) é colorido pela nota final (0 a 100); os demais
+    municípios do recorte (fora da faixa ou sem dados) ficam em cinza. Cada grupo vira uma camada com as
+    próprias geometrias, para cada polígono ser enviado ao navegador uma vez só.
+    """
+    por_id = ranking.drop_duplicates("municipio_id").set_index("municipio_id")
+    no_ranking = malha["municipio_id"].isin(por_id.index)
+    figura = go.Figure()
+
+    def geojson(linhas: pd.DataFrame) -> dict:
+        return {
+            "type": "FeatureCollection",
+            "features": [
+                {"type": "Feature", "id": mid, "properties": {}, "geometry": geo}
+                for mid, geo in zip(linhas["municipio_id"], linhas["geometria"])
+            ],
+        }
+
+    fora = malha[~no_ranking]
+    if not fora.empty:
+        figura.add_trace(
+            go.Choropleth(
+                geojson=geojson(fora),
+                locations=fora["municipio_id"],
+                z=[0] * len(fora),
+                colorscale=[[0, COR_FORA_DO_RANKING], [1, COR_FORA_DO_RANKING]],
+                showscale=False,
+                marker={"line": {"color": "white", "width": 0.5}},
+                customdata=[[n, uf] for n, uf in zip(fora["nome"], fora["uf_sigla"])],
+                hovertemplate="<b>%{customdata[0]} (%{customdata[1]})</b><br>Fora do ranking<extra></extra>",
+                name="Fora do ranking",
+            )
+        )
+    dentro = malha[no_ranking]
+    if not dentro.empty:
+        linhas = por_id.loc[dentro["municipio_id"]]
+        figura.add_trace(
+            go.Choropleth(
+                geojson=geojson(dentro),
+                locations=dentro["municipio_id"],
+                z=linhas["score"].astype(float),
+                zmin=0,
+                zmax=100,
+                colorscale="Viridis",
+                colorbar={"title": {"text": "Nota final"}, "thickness": 14},
+                marker={"line": {"color": "white", "width": 0.5}},
+                customdata=[
+                    [n, uf, f"{int(pos)}º", formatar_numero(score, 1)]
+                    for n, uf, pos, score in zip(
+                        dentro["nome"], dentro["uf_sigla"], linhas["posicao"], linhas["score"]
+                    )
+                ],
+                hovertemplate=(
+                    "<b>%{customdata[0]} (%{customdata[1]})</b><br>Posição: %{customdata[2]}"
+                    "<br>Nota final: %{customdata[3]}<extra></extra>"
+                ),
+                name="Nota final",
+            )
+        )
+    figura.update_geos(fitbounds="locations", visible=False, bgcolor="rgba(0,0,0,0)")
+    figura.update_layout(
+        separators=",.",
+        height=ALTURA_MAPA,
+        margin={"l": 0, "r": 0, "t": 10, "b": 0},
+        paper_bgcolor="rgba(0,0,0,0)",
+        showlegend=False,
+    )
+    return figura
 
 
 def primeiro_valor(serie: pd.Series):
@@ -265,6 +340,28 @@ def renderizar_sem_dados(sem_dados: pd.DataFrame) -> None:
         "Eles não recebem nota zero: simplesmente não são comparados."
     )
     st.dataframe(montar_tabela_sem_dados(sem_dados), hide_index=True, width="stretch")
+
+
+def renderizar_mapa(ranking: pd.DataFrame, filtros: componentes.Filtros) -> None:
+    """Mapa dos municípios do filtro coloridos pela nota do ranking da tela (issue #38, PRD R13).
+
+    Usa o mesmo ``ranking`` das demais seções, então segue o filtro e (nas issues #36/#37) os pesos.
+    Brasil inteiro (5,6 mil polígonos) não é desenhado: pede uma região ou UF.
+    """
+    st.subheader("Mapa do ranking")
+    if not filtros.uf and not filtros.regiao:
+        st.info("Escolha uma região ou uma UF no filtro para ver o mapa. O Brasil inteiro tem mais de 5 mil municípios e deixaria a página lenta.")
+        return
+    malha = dados.ler_malha(filtros.uf, filtros.regiao)
+    if malha.empty:
+        st.info("A malha dos municípios ainda não foi carregada, então o mapa não está disponível.")
+        return
+    st.caption(
+        "Cada município é colorido pela nota final (quanto mais claro, maior). "
+        "Cinza: fora do ranking (população fora da faixa ou dados insuficientes)."
+    )
+    st.plotly_chart(montar_mapa(ranking, malha), width="stretch", config={"displayModeBar": False})
+    st.caption("Malha municipal: IBGE, API de Malhas v3 (geometria simplificada).")
 
 
 def montar_pesos(pesos: pd.DataFrame) -> dict[str, float]:
@@ -427,5 +524,6 @@ else:
     renderizar_grafico(ranking)
     renderizar_fontes(ranking)
     renderizar_exportacao(ranking, filtros)
+    renderizar_mapa(ranking, filtros)
 renderizar_sem_dados(sem_dados)
 renderizar_como_calculado(pesos, filtros)

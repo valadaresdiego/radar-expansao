@@ -13,6 +13,11 @@ pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 
 
 COLUNAS_SILVER = {
+    "dim_malha_municipio": {
+        "municipio_id": "character",
+        "geometria": "jsonb",
+        "atualizado_em": "timestamp with time zone",
+    },
     "dim_regiao": {"regiao_id": "smallint", "sigla": "character varying", "nome": "text"},
     "dim_uf": {"uf_id": "smallint", "sigla": "character", "nome": "text", "regiao_id": "smallint"},
     "dim_municipio": {
@@ -148,6 +153,7 @@ def test_precisao_dos_valores_e_chaves(conn_teste):
         "dim_regiao.sigla": 2,
         "dim_uf.sigla": 2,
         "dim_municipio.municipio_id": 7,
+        "dim_malha_municipio.municipio_id": 7,
         "fato_indicador_municipal.municipio_id": 7,
         "vw_populacao_municipio_ano.municipio_id": 7,  # view da regra de população (#39); information_schema lista views
     }

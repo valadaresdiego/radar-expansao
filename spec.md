@@ -3,7 +3,7 @@
 | Item | Valor |
 |---|---|
 | Status | Rascunho v1 |
-| Última atualização | 2026-12-04 |
+| Última atualização | 2026-12-09 |
 | Documentos relacionados | `prd.md` (requisitos), `Contexto.md` (desafio), `AGENTS.md` (convenções) |
 | Stack | Python 3.12 · Requests · SQL (PostgreSQL/Supabase) · Streamlit · GitHub Actions |
 
@@ -26,6 +26,7 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | R8 | Atualização automática | §7, §9.4 |
 | R9 | Observabilidade mínima | §3.5, §11 |
 | R10 | Segredos e configuração | §10 |
+| R13 | Mapa da UF com municípios coloridos pelo score | §2.4, §3.2 a §3.4, §4, §7, §8 (página Ranking) |
 
 ### 0.2 Perguntas de negócio → dado gold → tela
 | # | Pergunta (resumo) | Objeto gold | Página |
@@ -41,6 +42,7 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | C1 | Top 10 de potencial na UF | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
 | C2 | Top 5 para abrir no próximo ano | `gold.ranking_expansao` / `gold.fn_ranking()` | Ranking |
 | C3 | Expandir agora ou esperar | `gold.termometro_veredito` | Termômetro |
+| R13 | Onde ficam, no mapa, as cidades com mais potencial (mesmos filtros do ranking) | `gold.malha_municipio` + o ranking da tela (`gold.ranking_expansao` / `gold.fn_ranking()`) | Ranking |
 | R14 | Trajetória do município (população e PIB ao longo dos anos), posição em cada critério e comparação com a média da UF (PRD §9, R14) | `gold.serie_municipio`, `gold.ranking_expansao` (percentis `pctl_*`), `gold.indicadores_municipio.pib_pc_uf` | Municípios (ficha) |
 
 ### 0.3 Mínimos obrigatórios do desafio (`Contexto.md`) → onde estão resolvidos
@@ -212,6 +214,22 @@ Formato da resposta (achatado no §4):
 
 O IPCA **não** vem do BCB: a fonte obrigatória é o IBGE (agregado 7060, §2.2). Assim, cada indicador tem uma única fonte, sem duas séries de IPCA para conciliar. As duas séries superam os 36 meses exigidos no R2.
 
+### 2.4 IBGE Malhas v3 (geometria dos municípios, mapa R13)
+Conferido em **2026-12-09** chamando a API.
+
+| Item | Valor |
+|---|---|
+| Endpoint | `GET https://servicodados.ibge.gov.br/api/v3/malhas/estados/{uf_id}?formato=application/vnd.geo+json&qualidade=minima&intrarregiao=municipio` |
+| Resposta | GeoJSON `FeatureCollection` (`Content-Type: application/vnd.geo+json`) com uma `Feature` por município; `properties` só traz `codarea` (código de 7 dígitos, string) e `geometry` é `Polygon` (ou `MultiPolygon`) em graus (lon/lat, 4 casas) |
+| `formato` | `application/vnd.geo+json` entrega GeoJSON direto. `application/json` entrega TopoJSON (`Topology`, com `arcs`); o coletor usa o GeoJSON. `HTTP 405` com outros formatos; UF inexistente: `HTTP 400` |
+| `qualidade` | `minima` (usada), `intermediaria` e `maxima`. Mínima = geometria simplificada, que é o que o limite de 500 MB do Supabase free pede (§13.3) |
+| `intrarregiao` | `municipio` divide a UF em municípios; sem ele a resposta é o contorno da UF |
+| Versão/ano da malha | A API **não informa** a versão nem o ano da malha na resposta nem em cabeçalho (o `/metadados` só traz centroide e área). A referência é a data da coleta (`coletado_em`, na bronze) e o hash do corpo: se o IBGE republicar a malha, o hash muda e a versão nova entra ao lado da antiga |
+| Volume | 27 chamadas (uma por UF), 5.570 polígonos, **3,6 MB** de JSON no total (maior: MG, 853 municípios, 500 KB; menor: DF, 1 KB). Cabeçalho `Cache-Control: max-age=604800` |
+| Periodicidade | A malha muda raramente: carga só no `--full` ou quando a UF ainda não tem malha (§7) |
+
+> O município **5101837 (Boa Esperança do Norte, MT)** não vem na malha de MT (instalado depois da malha do IBGE; 5.570 polígonos contra 5.571 municípios na Localidades). Ele não aparece no mapa: o app só desenha quem está em `gold.malha_municipio`.
+
 ---
 
 ## 3. Modelo de dados
@@ -266,7 +284,7 @@ Nomes em português, `snake_case`, sem acento, no banco, nos arquivos e no códi
 ### 3.2 Bronze (resposta bruta)
 Append-only. A resposta é gravada **exatamente como veio**, sem nenhuma transformação. A unicidade inclui `payload_hash` (SHA-256 do corpo da resposta): se a mesma partição retornar o mesmo conteúdo, o `INSERT ... ON CONFLICT DO NOTHING` não cria linha nova. Se o IBGE revisar um número, o hash muda e a nova versão é guardada ao lado da antiga.
 
-As três tabelas têm as colunas exigidas pelo desafio (Etapa 3):
+As quatro tabelas têm as colunas exigidas pelo desafio (Etapa 3):
 
 | Coluna comum | Tipo | Nota |
 |---|---|---|
@@ -288,8 +306,9 @@ Colunas de partição e unicidade de cada tabela:
 | **`bronze.ibge_localidades`** | — | `UNIQUE(payload_hash)` |
 | **`bronze.ibge_agregados`** | `agregado int` (6579, 4709, 5938, 7060) · `variavel int` (9324, 93, 37, 63, 2265) · `localidades text` (`N6[N3[31]]`, `N6[N7[3101]]` no fallback do §6, `N1[all]` no IPCA) · `uf_id smallint NULL` (NULL no IPCA) · `mesorregiao_id int NULL` (só no fallback) · `periodos text` (ex.: `2024\|2025\|2026` ou `202609\|202610`) | `UNIQUE(agregado, variavel, localidades, periodos, payload_hash)` |
 | **`bronze.bcb_sgs`** | `serie_codigo int` (432, 10813) · `data_inicial date` · `data_final date` | `UNIQUE(serie_codigo, data_inicial, data_final, payload_hash)` |
+| **`bronze.ibge_malhas`** (§2.4) | `uf_id smallint` · `qualidade text` (`minima`) · `intrarregiao text` (`municipio`) | `UNIQUE(uf_id, qualidade, intrarregiao, payload_hash)` |
 
-Detalhes da DDL (`03_bronze.sql`): todas as colunas comuns e as colunas de partição são `NOT NULL` (só `uf_id` e `mesorregiao_id` aceitam NULL), porque NULL nunca conflita num `UNIQUE` e deixaria passar duplicata. As constraints têm nome fixo para o `ON CONFLICT ON CONSTRAINT` ficar legível: `ibge_localidades_payload_hash_uk`, `ibge_agregados_particao_hash_uk`, `bcb_sgs_particao_hash_uk`. Cada tabela tem um índice `*_coletado_em_idx` com a chave da partição seguida de `coletado_em DESC`, para a consulta "versão mais recente" do §4 item 1.
+Detalhes da DDL (`03_bronze.sql`): todas as colunas comuns e as colunas de partição são `NOT NULL` (só `uf_id` e `mesorregiao_id` aceitam NULL), porque NULL nunca conflita num `UNIQUE` e deixaria passar duplicata. As constraints têm nome fixo para o `ON CONFLICT ON CONSTRAINT` ficar legível: `ibge_localidades_payload_hash_uk`, `ibge_agregados_particao_hash_uk`, `bcb_sgs_particao_hash_uk`, `ibge_malhas_particao_hash_uk`. A DDL da malha (bronze, silver e gold) fica num arquivo só, `00_ddl/12_malha.sql`. Cada tabela tem um índice `*_coletado_em_idx` com a chave da partição seguida de `coletado_em DESC`, para a consulta "versão mais recente" do §4 item 1.
 
 ### 3.3 Silver (modelo estrela, limpa e tipada)
 A silver segue o modelo estrela pedido no desafio (Etapa 4): **dimensões** de região, estado, município e calendário (mais um catálogo de indicadores) e **dois fatos**: indicadores municipais e indicadores macroeconômicos.
@@ -328,6 +347,13 @@ erDiagram
 | nome | text | |
 | uf_id | smallint FK → dim_uf | |
 | mesorregiao_id | int | usado no fallback do §6 |
+| atualizado_em | timestamptz | |
+
+**`silver.dim_malha_municipio`** — uma linha por município **com geometria** (§2.4; R13)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| municipio_id | char(7) PK | FK → dim_municipio; vem de `properties.codarea` da Feature |
+| geometria | jsonb | objeto `geometry` do GeoJSON (`Polygon`/`MultiPolygon`), sem o envelope da Feature |
 | atualizado_em | timestamptz | |
 
 **`silver.dim_calendario`** — uma linha por dia, gerada em SQL (`generate_series`) de 2001-01-01 até 31/12 do ano seguinte ao atual (o ano de `radar.data_referencia`, §4)
@@ -415,6 +441,18 @@ Feriados nacionais (os dias em que o BCB não publica cotação), calculados em 
 | atualizado_em | timestamptz | |
 
 Notas de `gold.indicadores_municipio` (`20_gold/01_indicadores_municipio.sql`): uma linha por município de `silver.dim_municipio`. `ano_*`, `janela_*` e `fonte_*` trazem o ano de referência (§5.1) mesmo quando o valor do município é NULL; o número da tabela em `fonte_*` vem de `silver.dim_indicador.agregado`. `motivo_exclusao` junta, separadas por `; ` e nesta ordem, as causas que faltam: `sem estimativa de população <ano>`, `sem Censo <ano>`, `sem PIB <N>`, `sem PIB <N−3>`, `sem população <ano>` (denominador ausente por outro motivo que não o Censo), `sem estimativa posterior ao Censo` e `IPCA incompleto entre <N−3> e <N>`; é NULL quando `dados_suficientes`. Com `radar.execucao_id`, grava a etapa `gold / indicadores_municipio` com `linhas_inseridas` e `nulos` de `populacao`, `pib_per_capita`, `cagr_pop_pct` e `cresc_real_pib_pc_pct`.
+
+**`gold.malha_municipio`** — geometria dos municípios para o mapa (R13; `00_ddl/12_malha.sql`, preenchida por `20_gold/06_malha_municipio.sql`)
+| Coluna | Tipo | Nota |
+|---|---|---|
+| municipio_id | char(7) PK | |
+| nome | text | |
+| uf_sigla | char(2) | |
+| regiao_sigla | varchar(2) | |
+| geometria | jsonb | GeoJSON `geometry` (qualidade mínima) |
+| atualizado_em | timestamptz | |
+
+Notas de `gold.malha_municipio`: só entram municípios que têm geometria (um município sem polígono, como o 5101837, fica de fora e o mapa não o desenha); sem malha carregada a tabela fica vazia e a página avisa. Reconstruída com `TRUNCATE` + `INSERT` na transação da gold (§1.3), com índices em `uf_sigla` e `regiao_sigla`. Não tem notas nem posição: o app junta, em pandas, a geometria com o DataFrame de ranking que já está na tela (assim o mapa segue filtros e pesos sem duplicar a regra do ranking, AGENTS.md regra 8). A etapa `gold / malha_municipio` registra `linhas_inseridas`. Tamanho medido (2026-12-09, malha completa): JSON bruto 3,6 MB; na bronze, ~1,5 MB (o Postgres comprime o `jsonb` grande em TOAST); silver e gold, ~4,7 MB cada (geometrias por município, sem compressão); **~11 MB no total por carga**, cerca de 2% do limite de 500 MB. Cada versão nova da malha acrescenta ~1,5 MB à bronze.
 
 **`gold.pesos_ranking`** — pesos por vertical (prepara P2 multivertical e R11)
 | Coluna | Tipo | Nota |
@@ -589,6 +627,8 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
 
 Arquivo do fato municipal: `11_fato_indicador_municipal.sql` (itens 1 e 3 a 10, num único statement com CTEs). O `(agregado, variavel)` vem do join com `dim_indicador` filtrado por `escopo = 'municipal'`; por isso o 7060 fica de fora sem nenhum código fixo no SQL.
 
+Arquivo da malha: `05_dim_malha_municipio.sql` (dimensão, depois de `04_dim_municipio.sql` por causa da FK). Lê a resposta mais recente de cada (`uf_id`, `qualidade`, `intrarregiao`) em `bronze.ibge_malhas` (item 1), acha as Features com `jsonb_array_elements(payload -> 'features')`, usa `lpad(properties.codarea, 7, '0')::char(7)` como `municipio_id` e `geometry` como `geometria`, ignorando Feature sem geometria (objeto). Código fora de `dim_municipio` é descartado e contado em `linhas_descartadas`. Upsert com `IS DISTINCT FROM` na geometria (item 9); etapa `silver / dim_malha_municipio`. Bronze vazia → nada a fazer.
+
 Arquivo do fato macro: `12_fato_indicador_macro.sql` (itens 1, 3, 4 e 6 a 10, num único statement com CTEs; roda depois do 11_). Lê duas bronzes: `bronze.ibge_agregados` (IPCA) e `bronze.bcb_sgs` (Selic e dólar). Os códigos vêm do join com `dim_indicador` filtrado por `escopo = 'macro'` (`agregado`/`variavel` no IBGE, `serie_sgs` no BCB), sem nenhum código de fonte fixo no SQL.
 - **Dedup em dois níveis.** Primeiro a resposta mais recente de cada partição (IBGE: `agregado, variavel, localidades, periodos`; BCB: `serie_codigo, data_inicial, data_final`). Depois `DISTINCT ON (indicador, data)` pela coleta mais recente (`coletado_em DESC`, `id DESC`), o que resolve a sobreposição de janelas do BCB (§7): uma linha por data, com o valor da última coleta.
 - **Data fora de `dim_calendario`** é descartada e contada em `linhas_descartadas` (não quebra a FK).
@@ -702,7 +742,7 @@ O particionador não guarda códigos do IBGE: quem chama (o coletor) lê agregad
 1. **Uma chamada por (agregado, variável, UF)** com `localidades=N6[N3[{uf_id}]]`.
 2. **Agrupar períodos** de modo que `municípios_da_UF × nº_períodos ≤ IBGE_LIMITE_VALORES` (padrão **20.000**). Hoje todas as UFs cabem numa chamada com todos os anos (MG, a maior, dá 18,8 mil com 22 períodos). Com 23 períodos (o 6579 em 2027) MG ainda cabe: 853 × 23 = 19.619. Só com 24 períodos (20.472) passa de 20 mil e o particionador divide em dois grupos sozinho.
 3. **IPCA (7060)** não é particionado por UF: é uma localidade (Brasil) × ~82 meses, então **uma chamada por variável** (63 e 2265) com todos os meses.
-4. **Carga completa** = 1 (Localidades) + 27 × 3 tabelas municipais + 2 (IPCA) = **84 chamadas**.
+4. **Carga completa** = 1 (Localidades) + 27 × 3 tabelas municipais + 2 (IPCA) = **84 chamadas**, mais as **27** da malha (§2.4, `src/ingestao/malha.py`, que não passa pelo particionador: a resposta é pequena) = **111**.
 
 ### 6.3 Resiliência (`src/ingestao/http.py`)
 - `requests.Session` com `urllib3.Retry`: 3 tentativas, backoff exponencial (`backoff_factor=1`; no urllib3 2.x a primeira repetição é imediata e as seguintes esperam 2 s e 4 s), só em `GET`, só para 429, 502, 503 e 504. O **500 não entra na lista e não é repetido**: ele vira `ErroColeta(status=500)` na hora e a bisseção abaixo cuida da partição.
@@ -729,6 +769,7 @@ O desafio pede um workflow agendado que compare com o último período salvo, bu
 |---|---|---|
 | **BCB** | `0 12 * * 1-5` (dias úteis, 09:00 de Brasília) | Para cada série: de `max(data)` em `silver.fato_indicador_macro` **menos 10 dias** até hoje. A sobreposição cobre feriados e eventuais correções. Sem watermark, busca desde `data_inicio_carga` de `dim_indicador`, em janelas de 5 anos. |
 | **IBGE** | `0 13 * * 1` (toda segunda, 10:00 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita (nem `/metadados`). Sem watermark na silver, o indicador cai na carga completa. |
+| **Malha** (parte do IBGE) | junto do workflow do IBGE | Depois dos agregados, `GET /api/v3/malhas/estados/{uf_id}` (§2.4) uma vez por UF da Localidades mais recente na bronze. Com `--full`: as 27 UFs (o hash descarta as iguais). Sem `--full`: **só as UFs que ainda não têm nenhuma malha** em `bronze.ibge_malhas`. Ou seja, a malha é carregada na primeira execução e depois só no `--full`; uma UF que falhou é tentada de novo na execução seguinte. Etapa `bronze / ibge_malhas`; UF com erro vira etapa `falha` com a URL e a execução fica `parcial`. |
 | **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). Existe **nos dois arquivos**, com o mesmo contrato: `gh workflow run ibge.yml -f full=false` roda o IBGE incremental sem precisar passar `fonte`, cujo padrão é a fonte do próprio workflow. Na execução agendada não há inputs, então vale a fonte do arquivo e `full=false`. O gatilho gravado é `manual` (`GITHUB_EVENT_NAME=workflow_dispatch`). |
 
 Em qualquer execução com dado novo, o pipeline segue bronze → silver → gold (§1.2). Sem dado novo, a gold é reconstruída do mesmo jeito (é barata) e a execução fica registrada em `ops.execucao` com 0 linhas novas, o que serve de prova de que o agendamento está vivo.
@@ -752,7 +793,7 @@ Teste dos 30 segundos (Contexto, Etapa 7): o diretor de expansão abre o link e 
 | Página | Arquivo | Responde | Conteúdo |
 |---|---|---|---|
 | Início | `main.py` | C2, C3 | Veredito do termômetro, top 5 do recorte padrão com nota final e principal motivo, frescor dos dados |
-| Ranking | `pages/1_Ranking.py` | C1, C2 | Tabela top 10 com nota de cada critério e nota final, barras empilhadas das 4 contribuições, destaque do top 5, lista "sem dados suficientes", **"Como o ranking é calculado"** |
+| Ranking | `pages/1_Ranking.py` | C1, C2, R13 | Tabela top 10 com nota de cada critério e nota final, barras empilhadas das 4 contribuições, destaque do top 5, **mapa dos municípios coloridos pela nota**, lista "sem dados suficientes", **"Como o ranking é calculado"** |
 | Mercado da UF | `pages/2_Mercado_da_UF.py` | M1–M4 | Top 10 populosos, top crescimento, top PIB pc, cidades médias acima da média da UF |
 | Municípios | `pages/3_Municipios.py` | Etapa 7 | Tabela pesquisável de `gold.indicadores_municipio` (população, PIB, PIB per capita, crescimento, cada um com o ano) e cartão do município selecionado |
 | Brasil por região | `pages/4_Brasil_por_Regiao.py` | M5 | Barras por região com contagem e % de municípios de PIB pc alto |
@@ -771,7 +812,7 @@ Comportamentos:
 **Página Status (issue #31).** Não usa os filtros globais (só o banner de frescor). Mostra a data da última execução `sucesso`, o tamanho do banco (`pg_database_size`) contra o limite de 500 MB do Supabase free (aviso a partir de 80%), as últimas 20 execuções (início, duração, gatilho, escopo, modo e status colorido) e, para a execução escolhida (padrão: a mais recente), o que falhou (erro da execução, partições com erro e checagens reprovadas, bloqueantes em vermelho), as etapas por camada e tabela (linhas inseridas, atualizadas, descartadas, nulos por indicador) e todas as checagens gravadas em `ops.checagem_qualidade`, reprovadas e bloqueantes primeiro, sem lista fixa de nomes. Execução `parcial` ganha um aviso próprio. Lê só `ops` via `dados.py`; nunca bronze/silver.
 
 **Base comum das páginas (issue #24).**
-- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_fontes_macro()` (`{indicador: rotulo}` de `gold.vw_fonte_indicador_macro`, para a legenda de fonte do Termômetro), `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()`.
+- **`src/app/dados.py`** é o único lugar com SQL no app. Toda consulta é parametrizada (`%(nome)s`, nunca f-string), lê só `gold` e `ops` (e `pg_proc`, para a faixa padrão) e tem `st.cache_data(ttl=3600)`. A conexão vem de `config.ler_db_url_app()`, com transações `READ ONLY` e `numeric` lido como `float`. Funções: `ler_ranking(recorte_tipo, recorte)`, `calcular_ranking(uf, regiao, pop_min, pop_max)`, `ler_sem_dados(...)`, `ler_indicadores(...)`, `ler_recortes()`, `ler_faixa_padrao()`, `ler_pesos()`, `ler_posicoes_municipio(id)`, `ler_regiao_pib_alto()`, `ler_corte_pib_pc_alto()`, `ler_contexto_macro(meses)`, `ler_termometro()`, `ler_fontes_macro()` (`{indicador: rotulo}` de `gold.vw_fonte_indicador_macro`, para a legenda de fonte do Termômetro), `ler_frescor()`, `ler_execucoes(limite)`, `ler_etapas(id)`, `ler_checagens(id)` e `ler_tamanho_banco()` e `ler_malha(uf, regiao)` (geometrias de `gold.malha_municipio`, §3.4; filtros por UF e região, `None` = sem filtro).
 - **Faixa padrão** = os `DEFAULT`s de `gold.fn_ranking` (`pg_get_expr(proargdefaults)`, como a checagem `ranking_recortes_elegiveis`), sem repetir os números no Python. `calcular_ranking` lê `gold.ranking_expansao` quando a faixa é a padrão e chama `gold.fn_ranking` nos demais casos; os dois caminhos devolvem as mesmas colunas (o ranking mais população, PIB per capita, crescimento e dinamismo, cada um com ano e fonte).
 - **Listas dos filtros** vêm de `gold.indicadores_municipio` (`ler_recortes`), porque o app não lê `silver.dim_*`: regiões na ordem do IBGE (1º dígito do código do município), UFs em ordem alfabética.
 - **"Sem dados suficientes"** (`ler_sem_dados`): municípios do recorte com `dados_suficientes` falso ou nulo e população na faixa. Quem não tem população entra sempre, porque sem o número não dá para dizer que está fora da faixa.
@@ -793,6 +834,7 @@ Comportamentos:
 - "Como o ranking é calculado": os 5 itens acima, com a faixa de população do filtro e os pesos lidos de `gold.pesos_ranking` (formatados por `formatar_peso`); sem pesos no banco, aviso em vez de texto. Limitações: sem concorrência, PIB com ~2 anos de atraso, PIB per capita ≠ renda.
 - **Ajuste de pesos (R11, issue #36):** `renderizar_ajuste_pesos(pesos)`, num `st.expander` "Ajustar pesos" antes da tabela, com 4 sliders em % (0 a 100, passo 1), um por critério, iniciados com os pesos de `dados.ler_pesos()` (nada fixo no código). Os pesos precisam somar 100%: soma diferente é **bloqueada** (não normaliza), com mensagem "os pesos somam X%, e precisam somar 100%", e o ranking segue com os últimos pesos que somavam 100%. Com soma 100% o ranking recalcula na hora (`calcular_ranking(..., pesos)` → `gold.fn_ranking(p_pesos)`), e a tabela, o gráfico, o "principal motivo" e o bloco "Como o ranking é calculado" refletem os pesos em uso. Quando diferem do padrão, aparece o aviso "Pesos personalizados" com os pesos padrão; o botão "Voltar ao padrão" restaura os valores de `gold.pesos_ranking`. Estado em duas chaves persistentes de `st.session_state` (`ranking_pesos_rascunho_pct`, o que os sliders mostram, e `ranking_pesos_validos_pct`, os últimos válidos), que sobrevivem à troca de página como os filtros. Pesos iguais ao padrão contam como padrão (lê a tabela materializada, sem aviso).
 - Cada bloco é uma função `renderizar_*` chamada no fim do arquivo, para as issues #37 (CSV) e #38 (mapa) acrescentarem blocos; todos leem o mesmo DataFrame do ranking.
+- **Mapa (issue #38, R13).** `renderizar_mapa(ranking, filtros)`, depois das fontes e só quando há ranking. Choropleth plotly (`go.Choropleth` com o GeoJSON montado a partir de `dados.ler_malha(uf, regiao)`), **sem mapa base externo** (`geo.visible = false`, sem tiles) e com `fitbounds="locations"`. A cor é a nota final (`score`, escala fixa 0 a 100) **do mesmo DataFrame de ranking da tela**, então o mapa segue o filtro de região/UF/faixa e qualquer peso aplicado a esse DataFrame. Município do recorte que tem polígono mas não está no ranking (população fora da faixa ou dados insuficientes) fica **cinza**; o hover mostra nome, UF, posição (`3º`) e nota em pt-BR (`78,3`), ou "Fora do ranking". Cada polígono vai ao navegador uma vez só (uma camada para quem tem nota, outra para o cinza). **Brasil inteiro** (região e UF em "Todas") **não é desenhado**: são 5,6 mil polígonos (~3,6 MB) e a página ficaria lenta, então um aviso pede para escolher região ou UF; uma região (até 1.794 municípios no Nordeste) é desenhada. Malha vazia (ainda não carregada): aviso, e o resto da página segue. Fonte abaixo do mapa: "IBGE, API de Malhas v3 (geometria simplificada)".
 
 **Página Municípios (issue #28).** Lê `ler_indicadores(uf, regiao)` (sem faixa no SQL) e aplica a faixa de população em pandas: município **sem população** continua na tabela, com `—` e `motivo_exclusao`, porque esconder quem não tem dado esconderia justamente o caso que a página precisa explicar. A busca por nome ignora acento e caixa (`unicodedata`). A tabela mostra população, PIB, PIB per capita, crescimento e dinamismo com o ano de cada um; o cartão do município escolhido mostra os mesmos valores com fonte e ano (R7) e a posição na UF, na região e no Brasil (`ler_posicoes_municipio`, ranking da faixa padrão). Sem posição: "Fora do ranking" com o `motivo_exclusao`, ou, se os dados estão completos, a explicação de que a população está fora da faixa padrão. **Ficha do município (issue #39, R14).** Abaixo da situação no ranking, o cartão mostra: (1) tabela de percentis `pctl_*` dos 4 critérios na UF, na região e no Brasil (`ler_percentis_municipio`, ranking da faixa padrão; `—` onde ausente, "Sem percentis" fora do ranking); (2) gráficos plotly de população (marcadores por origem: estimativa, Censo, interpolada) e de PIB per capita do município contra a média da UF ao longo dos anos (`ler_serie_municipio`, de `gold.serie_municipio`), com linha tracejada na quebra de base metodológica (ADR-4) e legenda de fonte e ano (R7); (3) comparação com a média da UF: PIB per capita do município vs `pib_pc_uf` e diferença em %. Município sem série: mensagem "Sem série histórica", sem quebrar a página.
 
@@ -828,6 +870,7 @@ radar-expansao/
 │   │   ├── http.py             # sessão, retry, timeout
 │   │   ├── particionador.py    # divisão UF × períodos e bisseção
 │   │   ├── ibge.py             # Localidades + Agregados → bronze
+│   │   ├── malha.py            # Malhas v3 (GeoJSON por UF) → bronze.ibge_malhas
 │   │   └── bcb.py              # SGS → bronze
 │   ├── transformacao/
 │   │   ├── runner.py           # executa os .sql em ordem
@@ -1021,6 +1064,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 | Integração — data de referência | Nenhum teste lê o relógio: `tests/apoio.py::DATA_REFERENCIA` (2026-12-03) vai como `radar.data_referencia` para a silver, a gold e as checagens, e as séries sintéticas se ancoram nela. `contexto_macro` roda com três datas de referência (ago/2026, fev/2027, dez/2026) e o fim da série segue a data; com string vazia o fim é o mês de `current_date` | pytest contra `TEST_DB_URL` (`tests/test_gold_macro.py`) |
 | Integração — série do município | `gold.serie_municipio`: município sintético com estimativa, Censo e ano interpolado (origem e base por ano); PIB per capita e `pib_pc_uf` do último ano iguais aos de `indicadores_municipio`; ausentes NULL; reconstrução idempotente; etapa em `ops.execucao_etapa`; `radar_app` lê | pytest contra `TEST_DB_URL` (`tests/test_gold_serie_municipio.py`) |
 | Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
+| Malha (R13) | Coletor: URL e parâmetros (`qualidade=minima`, `intrarregiao=municipio`), uma chamada por UF, gravação inteira na bronze, idempotência por hash, incremental só nas UFs sem malha, erro HTTP de uma UF registrado sem derrubar as demais. SQL: bronze → silver → gold com código de 7 dígitos, município sem geometria fora da gold, Feature sem município descartada e contada, upsert sem ruído. `radar_app` lê `gold.malha_municipio` e não lê `bronze.ibge_malhas` nem `silver.dim_malha_municipio`. `dados.ler_malha` parametrizada. Página: cor pelo `score` do ranking da tela, cinza fora do ranking, hover pt-BR, filtro, Brasil inteiro, malha vazia | pytest + `responses` com fixtures reais (`ibge_malhas_12_ac.json`, `ibge_malhas_14_rr.json`, `ibge_malhas_53_df.json`) e `ibge_localidades_br`; `tests/test_malha.py` (contra `TEST_DB_URL`) e `tests/test_pagina_ranking_mapa.py` (sem banco) |
 | Integração — role `radar_app` | `SELECT` em `silver.dim_uf` (e em toda tabela bronze/silver) → *permission denied*; `gold.*`, `ops.*` e `gold.fn_ranking` → ok; nenhuma escrita nem `CREATE`; tabela nova em `gold`/`ops` já legível; DDL idempotente e sem senha | pytest contra `TEST_DB_URL` com `SET LOCAL ROLE radar_app` num savepoint (`tests/test_role_radar_app.py`) |
 | Integração — pesos personalizados | `fn_ranking(p_pesos)` com os pesos da tabela = resultado padrão; outros pesos mudam score e contribuições e Σ contrib = score; `p_pesos` vale sem a tabela; soma ≠ 1, critério faltando ou sobrando, peso negativo ou > 1, valor não numérico e não objeto levantam `invalid_parameter_value`; assinatura e `DEFAULT`s; `radar_app` executa a nova assinatura (`tests/test_ranking.py`, `tests/test_role_radar_app.py`) | pytest contra `TEST_DB_URL` |
 | App — página Ranking, pesos | `calcular_ranking(pesos)` chama a função com o JSON como parâmetro; sliders iniciam no padrão do banco e somam 100%; soma ≠ 100% bloqueia; recálculo com `p_pesos`; "Voltar ao padrão" restaura; aviso "Pesos personalizados" (`tests/test_pagina_ranking.py`, `tests/test_dados.py`) | pytest, `AppTest` |
@@ -1043,7 +1087,7 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 ### 13.2 Segurança
 - Schemas fora da lista de schemas expostos do PostgREST. Nada é acessível pela chave `anon` do Supabase.
 - Role `radar_app` com `USAGE` em `gold` e `ops` e `SELECT` nas tabelas, mais `EXECUTE` em `gold.fn_ranking` e `gold.fn_pesos_ranking`. Sem acesso a `bronze` e `silver`.
-  - DDL em `00_ddl/10_role_radar_app.sql`, idempotente: `CREATE ROLE radar_app LOGIN` dentro de um bloco `DO` que consulta `pg_roles` (role é do cluster); `GRANT SELECT ON ALL TABLES` em `gold` e `ops` (inclui as views `vw_regiao_pib_alto` e `vw_fonte_indicador_macro`; esta lê `silver.dim_indicador` com os direitos do dono da view, sem dar acesso à `silver` à role); `ALTER DEFAULT PRIVILEGES IN SCHEMA gold/ops GRANT SELECT ON TABLES`, para tabela nova criada pela role da DDL já nascer legível; `REVOKE ALL` em `bronze` e `silver` (desfaz GRANT manual por engano); `ALTER ROLE radar_app SET default_transaction_read_only = on`.
+  - DDL em `00_ddl/10_role_radar_app.sql`, idempotente: `CREATE ROLE radar_app LOGIN` dentro de um bloco `DO` que consulta `pg_roles` (role é do cluster); `GRANT SELECT ON ALL TABLES` em `gold` e `ops` (inclui as views `vw_regiao_pib_alto` e `vw_fonte_indicador_macro`; esta lê `silver.dim_indicador` com os direitos do dono da view, sem dar acesso à `silver` à role); `ALTER DEFAULT PRIVILEGES IN SCHEMA gold/ops GRANT SELECT ON TABLES`, para tabela nova criada pela role da DDL já nascer legível (é o caso de `gold.malha_municipio`; `bronze.ibge_malhas` e `silver.dim_malha_municipio` continuam fechadas); `REVOKE ALL` em `bronze` e `silver` (desfaz GRANT manual por engano); `ALTER ROLE radar_app SET default_transaction_read_only = on`.
   - **Sem senha no SQL.** No deploy (issue #32) a senha é definida à mão no SQL Editor do Supabase (`ALTER ROLE radar_app PASSWORD '...'`) e a string de conexão vai só para os Secrets do Streamlit (`SUPABASE_DB_URL_APP`).
 - O pipeline usa a role `postgres` só no GitHub Actions e na máquina do engenheiro.
 - `.env` e `.streamlit/secrets.toml` no `.gitignore` (já estão).
@@ -1053,13 +1097,14 @@ Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e al
 |---|---|---|
 | API do IBGE devolve 500 sem explicar | Carga incompleta | Teto conservador (20 mil), bisseção, execução `parcial` com gold anterior preservada |
 | IBGE muda ID de tabela/variável ou cria tabela nova de estimativas | Ingestão quebra ou fica desatualizada | Conferir `/metadados` a cada carga completa; IDs só em `silver.dim_indicador` (seed `05_seed_dim_indicador.sql`) |
+| Malha do IBGE sem versão/ano na API (§2.4) | Não dá para dizer de que ano é o desenho dos municípios | Data da coleta e hash na bronze; município novo sem polígono (5101837) simplesmente não aparece no mapa |
 | Defasagem do PIB (~2 anos) | Ranking usa PIB de 2023 | Ano de referência visível na tela (R7) |
 | Denominador do PIB pc em anos ≤ 2021 vem de estimativas da base 2010 | Dinamismo enviesado para cidades superestimadas | Uso em percentil e peso de 15%; limitação documentada; revisitar quando houver 2024+ de PIB |
 | Projeto free do Supabase é pausado após 7 dias sem atividade | Dashboard sem banco | O cron diário do BCB mantém o projeto ativo |
 | GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Alerta de frescor > 7 dias no dashboard; reativar o workflow |
 | App do Streamlit Community Cloud hiberna sem acessos | Primeiro acesso demora e mostra a tela de "acordar o app" | Abrir o link antes de qualquer apresentação; a hibernação não afeta os dados |
 | IBGE muda a tabela do IPCA (nova estrutura de pesos, como a 7060 substituiu a anterior em 2020) | IPCA para de atualizar | Checagem não bloqueante de mês faltando (§11); conferir `/metadados` na carga completa |
-| Limite de 500 MB do Supabase free | Bronze cresce | Dedup por hash; carga completa do IBGE ≈ 10 MB; monitorar o tamanho na página de Status |
+| Limite de 500 MB do Supabase free | Bronze cresce | Dedup por hash; carga completa do IBGE ≈ 10 MB; a malha (qualidade mínima) soma ~11 MB nas três camadas (§3.4); monitorar o tamanho na página de Status |
 
 ---
 
