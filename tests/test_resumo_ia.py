@@ -1,7 +1,7 @@
 """Resumo por IA (issue #40, PRD R15, spec.md §11.1): números, entrada, hash, cliente HTTP e pipeline.
 
 Sem rede: ``responses`` + a fixture ``groq_chat_resumo.json``, uma resposta REAL do Groq
-(``openai/gpt-oss-120b``, 2026-12-09, sem o ``id``) gerada a partir da entrada sintética
+(``openai/gpt-oss-120b``, prompt v2, 2026-12-09, sem o ``id``) gerada a partir da entrada sintética
 ``groq_chat_resumo_entrada.json`` (cidades fictícias). Os testes com banco rodam em ``TEST_DB_URL``,
 numa transação desfeita no fim.
 """
@@ -171,7 +171,7 @@ def test_hash_muda_com_entrada_versao_do_prompt_e_modelo():
 
 def test_prompt_versionado_no_repositorio():
     prompt = resumo_ia.carregar_prompt()
-    assert prompt.versao == "1"
+    assert prompt.versao == "2"
     assert "UM parágrafo" in prompt.texto and not prompt.texto.startswith("---")
     assert resumo_ia.ARQUIVO_PROMPT.parent.name == "prompts"
 
@@ -469,7 +469,7 @@ def texto_valido(entrada: dict, corpo: dict) -> str:
     termometro = entrada["termometro"]
     return (
         f"Em {entrada['recorte']['nome']}, {topo['nome']} lidera com nota final {pt(topo['nota_final'])} e "
-        f"{pt(topo['indicadores']['populacao'], 0)} habitantes, entre {entrada['municipios_elegiveis']} cidades. "
+        f"{pt(topo['populacao_habitantes'], 0)} habitantes, entre {entrada['municipios_elegiveis']} cidades. "
         f"O termômetro diz {termometro['veredito']}, com {termometro['favoraveis']} sinal favorável de "
         f"{termometro['total_sinais']}."
     )
@@ -512,10 +512,21 @@ def test_entrada_do_recorte_vem_so_da_gold(gold):
     assert [c["posicao"] for c in entrada["ranking"]] == [1, 2, 3, 4, 5]  # top 5, não 6
     topo = entrada["ranking"][0]
     assert topo["nome"] == "Sete Lagoas"
-    assert set(topo) == {"posicao", "nome", "uf", "nota_final", "notas", "contribuicoes", "indicadores"}
-    assert set(topo["notas"]) == set(topo["contribuicoes"]) == set(entrada["pesos_pct"])
-    assert topo["indicadores"]["populacao"] == 300000
-    assert sum(topo["contribuicoes"].values()) == pytest.approx(topo["nota_final"], abs=0.011)
+    assert set(topo) == {
+        "posicao", "nome", "uf", "nota_final", "destaque", "notas_por_criterio", "populacao_habitantes",
+        "pib_per_capita_reais", "crescimento_populacional_pct_ao_ano", "crescimento_real_pib_per_capita_pct_ao_ano",
+    }  # fmt: skip
+    # Prompt v2 (issue #99): critérios pelo nome de tela, sem contribuições (o modelo as chamava de "%").
+    nomes = set(resumo_ia.NOMES_CRITERIO.values())
+    assert set(topo["notas_por_criterio"]) == set(entrada["pesos_pct"]) == nomes
+    assert topo["destaque"] in nomes
+    assert topo["populacao_habitantes"] == 300000
+    # Números já como a tela mostra: nota e percentuais com 1 casa, reais sem centavos.
+    for cidade in entrada["ranking"]:
+        assert isinstance(cidade["pib_per_capita_reais"], int)
+        for valor in [cidade["nota_final"], *cidade["notas_por_criterio"].values(),
+                      cidade["crescimento_populacional_pct_ao_ano"], cidade["crescimento_real_pib_per_capita_pct_ao_ano"]]:
+            assert valor is None or round(valor, 1) == valor
     termometro = entrada["termometro"]
     assert termometro["veredito"] == "Expandir com cautela" and termometro["total_sinais"] == 3
     assert termometro["sinais"] == [  # só a classificação: valor e variação mudam todo dia útil (dólar)
@@ -524,6 +535,30 @@ def test_entrada_do_recorte_vem_so_da_gold(gold):
         {"indicador": "selic", "sinal": "favoravel"},
     ]
     json.dumps(entrada)  # serializável
+
+
+def test_nomes_dos_criterios_iguais_aos_da_tela():
+    from src.app.componentes import CRITERIOS
+
+    assert resumo_ia.NOMES_CRITERIO == {chave: c.nome for chave, c in CRITERIOS.items()}
+
+
+def test_destaque_segue_a_regra_do_principal_motivo_do_app(gold):
+    from src.app.componentes import identificar_criterio_principal
+
+    linhas = gold.execute(
+        "SELECT r.*, i.populacao, i.pib_per_capita, i.cagr_pop_pct, i.cresc_real_pib_pc_pct FROM gold.ranking_expansao AS r"
+        " JOIN gold.indicadores_municipio AS i USING (municipio_id) WHERE recorte_tipo = 'uf' AND recorte = 'MG'"
+        " ORDER BY posicao LIMIT 5"
+    )
+    colunas = [c.name for c in linhas.description]
+    esperados = [resumo_ia.NOMES_CRITERIO[identificar_criterio_principal(dict(zip(colunas, l)))] for l in linhas]
+    entrada = resumo_ia.montar_entrada(gold, "uf", "MG")
+    assert [c["destaque"] for c in entrada["ranking"]] == esperados
+    # Empate fica com o primeiro na ordem dos critérios, como no app.
+    empate = {"contrib_populacao": 20, "contrib_pib_pc": 20, "contrib_cresc_pop": 1, "contrib_dinamismo": None}
+    assert resumo_ia.identificar_destaque(empate) == "Tamanho de mercado"
+    assert resumo_ia.identificar_destaque({}) is None
 
 
 def test_entrada_com_valores_do_termometro_quando_ligado(gold, monkeypatch):
@@ -747,8 +782,13 @@ def test_executar_registra_etapa_e_checagem_aprovada(gold, mock_http, sessao, mo
     resumo_ia.executar(gold, execucao_id, sessao=sessao)
     [(camada, status, inseridas, detalhe)] = etapas_resumo(gold, execucao_id)
     assert (camada, status, inseridas) == ("gold", "sucesso", 4)
-    assert "4 gerado(s)" in detalhe and "2 sem elegíveis" in detalhe and "prompt v1" in detalhe
+    assert "4 gerado(s)" in detalhe and "2 sem elegíveis" in detalhe and "prompt v2" in detalhe
     assert checagens(gold, execucao_id) == [("gold", "resumo_ia_numeros", False, True, None)]
+    # gerado_em é o instante de cada resumo (clock_timestamp), não o início da transação do passo (#99).
+    instantes = [r[0] for r in gold.execute("SELECT gerado_em FROM gold.resumo_ia")]
+    assert len(set(instantes)) == len(instantes) == 4
+    inicio = gold.execute("SELECT now()").fetchone()[0]
+    assert all(i > inicio for i in instantes)
     # 2ª execução, nada mudou: etapa de sucesso sem chamada e sem nova checagem
     segunda = nova_execucao(gold)
     resumo_ia.executar(gold, segunda, sessao=sessao)
