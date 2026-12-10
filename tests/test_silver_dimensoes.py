@@ -51,7 +51,9 @@ def gravar_localidades(conn, payload) -> None:
 
 
 def executar(conn, execucao_id=None):
-    params = {"execucao_id": execucao_id} if execucao_id else {}
+    params = {"data_referencia": DATA_REFERENCIA}  # sem ela o calendário segue o relógio (issue #114)
+    if execucao_id:
+        params["execucao_id"] = execucao_id
     return runner.executar_pasta(conn, PASTA, params)
 
 

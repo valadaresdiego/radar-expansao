@@ -18,6 +18,7 @@ from src.transformacao import runner
 from tests.apoio import (
     ABADIA,
     BOA_ESPERANCA,
+    DATA_REFERENCIA,
     carregar_macro,
     carregar_silver_ibge,
     gravar_agregado,
@@ -36,7 +37,9 @@ TABELA_MACRO = "fato_indicador_macro"
 
 
 def executar(conn, execucao_id=None):
-    params = {"execucao_id": execucao_id} if execucao_id else {}
+    params = {"data_referencia": DATA_REFERENCIA}  # sem ela o calendário segue o relógio (issue #114)
+    if execucao_id:
+        params["execucao_id"] = execucao_id
     return runner.executar_pasta(conn, PASTA, params)
 
 
