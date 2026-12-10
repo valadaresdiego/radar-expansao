@@ -1,4 +1,4 @@
-"""Página Ranking, src/app/pages/1_Ranking.py (issue #26, spec.md §8), com ``AppTest`` e dados falsos.
+"""Página Ranking, src/app/paginas/1_Ranking.py (issue #26, spec.md §8), com ``AppTest`` e dados falsos.
 
 Sem banco e sem rede: ``dados.executar_consulta`` devolve DataFrames fixos conforme o SQL pedido.
 """
@@ -22,7 +22,7 @@ from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
-PAGINA = PASTA_APP / "pages" / "1_Ranking.py"
+PAGINA = PASTA_APP / "paginas" / "1_Ranking.py"
 
 RECORTES = pd.DataFrame(
     [("SE", "Sudeste", "MG"), ("SE", "Sudeste", "SP"), ("S", "Sul", "RS")],

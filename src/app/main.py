@@ -1,30 +1,39 @@
-"""Página Início: teste dos 30 segundos (spec.md §8, issue #25).
+"""Menu lateral do app (issue #103) e página Início: teste dos 30 segundos (spec.md §8, issue #25).
 
-Sem nenhum clique: veredito do termômetro, as 5 cidades prioritárias do recorte com a nota final
+Este arquivo roda em todas as páginas: monta o menu e entrega a vez à página aberta.
+
+Início, sem nenhum clique: veredito do termômetro, as 5 cidades prioritárias do recorte com a nota final
 e o principal motivo de cada uma, e a data dos dados (banner de frescor, desenhado por
 ``componentes.iniciar_pagina``). Os pesos mostrados vêm de ``gold.pesos_ranking``.
 """
 
-from pathlib import Path
+from typing import NamedTuple
 
 import pandas as pd
 import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
-from streamlit.errors import StreamlitAPIException
 
 from src.app import componentes, dados
 
 TOP_N = 5
-PASTA_PAGINAS = Path(__file__).resolve().parent / "pages"
 
-# (arquivo, nome no menu lateral, o que a página responde)
+
+class Pagina(NamedTuple):
+    arquivo: str  # dentro de src/app/paginas/
+    url: str  # caminho na URL pública; já foi compartilhado, não muda
+    nome: str  # título no menu lateral e nos links da Início
+    icone: str
+    descricao: str  # o que a página responde
+
+
+# Não renomeie a pasta para "pages": o Streamlit voltaria a montar o menu pelos nomes dos arquivos.
 PAGINAS = (
-    ("1_Ranking.py", "Ranking", "como cada cidade chegou à nota"),
-    ("2_Mercado_da_UF.py", "Mercado da UF", "maiores, mais dinâmicas e mais ricas"),
-    ("3_Municipios.py", "Municípios", "busque uma cidade e veja os indicadores"),
-    ("4_Brasil_por_Regiao.py", "Brasil por região", "onde há mais cidades de renda alta"),
-    ("5_Termometro.py", "Termômetro", "o cenário econômico em detalhe"),
-    ("6_Status.py", "Status do pipeline", "quando os dados foram atualizados"),
+    Pagina("1_Ranking.py", "Ranking", "Ranking", ":material/leaderboard:", "como cada cidade chegou à nota"),
+    Pagina("2_Mercado_da_UF.py", "Mercado_da_UF", "Mercado da UF", ":material/bar_chart:", "maiores, mais dinâmicas e mais ricas"),
+    Pagina("3_Municipios.py", "Municipios", "Municípios", ":material/location_city:", "busque uma cidade e veja os indicadores"),
+    Pagina("4_Brasil_por_Regiao.py", "Brasil_por_Regiao", "Brasil por região", ":material/map:", "onde há mais cidades de renda alta"),
+    Pagina("5_Termometro.py", "Termometro", "Termômetro", ":material/thermostat:", "o cenário econômico em detalhe"),
+    Pagina("6_Status.py", "Status", "Status do pipeline", ":material/sync:", "quando os dados foram atualizados"),
 )
 
 
@@ -128,22 +137,25 @@ def renderizar_top(filtros: componentes.Filtros) -> None:
     renderizar_pesos()
 
 
+def montar_pagina(pagina: Pagina):
+    return st.Page(f"paginas/{pagina.arquivo}", title=pagina.nome, icon=pagina.icone, url_path=pagina.url)
+
+
 def renderizar_links() -> None:
     st.markdown("**Quer ir mais fundo?**")
-    for arquivo, nome, descricao in PAGINAS:
-        caminho = PASTA_PAGINAS / arquivo
-        try:
-            if not caminho.exists():
-                raise StreamlitAPIException("página ainda não existe")
-            st.page_link(f"pages/{arquivo}", label=f"{nome}: {descricao}")
-        except StreamlitAPIException:
-            st.markdown(f"- **{nome}** (menu lateral): {descricao}")
+    for pagina in PAGINAS:
+        st.page_link(montar_pagina(pagina), label=f"{pagina.nome}: {pagina.descricao}")
 
 
-st.set_page_config(page_title="Radar Expansão", page_icon=":material/radar:", layout="wide")
-filtros = componentes.iniciar_pagina()
+def renderizar_inicio() -> None:
+    st.set_page_config(page_title="Radar Expansão", page_icon=":material/radar:", layout="wide")
+    filtros = componentes.iniciar_pagina()
 
-st.title("Radar Expansão")
-renderizar_veredito()
-renderizar_top(filtros)
-renderizar_links()
+    st.title("Radar Expansão")
+    renderizar_veredito()
+    renderizar_top(filtros)
+    renderizar_links()
+
+
+inicio = st.Page(renderizar_inicio, title="Início", icon=":material/home:", default=True)
+st.navigation([inicio, *map(montar_pagina, PAGINAS)]).run()

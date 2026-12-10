@@ -1,4 +1,4 @@
-"""Página Status do pipeline, src/app/pages/6_Status.py (issue #31, spec.md §8, §11; PRD R9).
+"""Página Status do pipeline, src/app/paginas/6_Status.py (issue #31, spec.md §8, §11; PRD R9).
 
 ``AppTest`` com dados falsos (monkeypatch de ``dados.executar_consulta``), sem rede nem banco.
 """
@@ -17,7 +17,7 @@ from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
-PAGINA = PASTA_APP / "pages" / "6_Status.py"
+PAGINA = PASTA_APP / "paginas" / "6_Status.py"
 
 ID_PARCIAL = "00000000-0000-0000-0000-000000000002"
 ID_SUCESSO = "00000000-0000-0000-0000-000000000001"

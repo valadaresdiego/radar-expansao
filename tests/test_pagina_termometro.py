@@ -1,4 +1,4 @@
-"""Página Termômetro, src/app/pages/5_Termometro.py (issue #30, spec.md §5.6, §5.7, §8).
+"""Página Termômetro, src/app/paginas/5_Termometro.py (issue #30, spec.md §5.6, §5.7, §8).
 
 Sem banco: ``AppTest`` com ``dados.executar_consulta`` trocada por dados falsos.
 """
@@ -15,7 +15,7 @@ from src.app import componentes as c
 from src.app import dados
 
 PASTA_APP = Path(dados.__file__).resolve().parent
-PAGINA = PASTA_APP / "pages" / "5_Termometro.py"
+PAGINA = PASTA_APP / "paginas" / "5_Termometro.py"
 
 RECORTES = pd.DataFrame([("SE", "Sudeste", "MG")], columns=["regiao_sigla", "regiao_nome", "uf_sigla"])
 FONTES = pd.DataFrame(

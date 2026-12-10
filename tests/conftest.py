@@ -13,7 +13,6 @@ Travas: ``TEST_DB_URL`` vazia ou banco fora do ar → testes ``integracao`` vira
 """
 
 import json
-import sys
 from pathlib import Path
 
 import psycopg
@@ -102,21 +101,6 @@ def carregar_fixture(pasta_fixtures):
         return json.loads(caminho.read_text(encoding="utf-8"))
 
     return carregar
-
-
-@pytest.fixture(autouse=True)
-def zerar_pages_manager(monkeypatch):
-    """Zera ``PagesManager.uses_pages_directory`` antes de cada teste (issue #86).
-
-    O Streamlit guarda nessa variável de classe, no primeiro ``AppTest`` do processo, se o app usa a
-    pasta ``pages/``. Se o primeiro for uma página de ``src/app/pages/``, o valor fica ``False`` e o
-    ``st.page_link`` do ``main.py`` quebra depois (``KeyError: 'url_pathname'``). Com o valor zerado,
-    cada ``AppTest`` decide de novo a partir do próprio arquivo, e a ordem dos testes deixa de importar.
-    Só age se o Streamlit já foi importado: antes disso a variável ainda está no padrão (``None``).
-    """
-    modulo = sys.modules.get("streamlit.runtime.pages_manager")
-    if modulo is not None:
-        monkeypatch.setattr(modulo.PagesManager, "uses_pages_directory", None)
 
 
 @pytest.fixture

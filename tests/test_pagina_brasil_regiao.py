@@ -1,4 +1,4 @@
-"""Página Brasil por região, src/app/pages/4_Brasil_por_Regiao.py (issue #29; PRD M5), com dados falsos."""
+"""Página Brasil por região, src/app/paginas/4_Brasil_por_Regiao.py (issue #29; PRD M5), com dados falsos."""
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -12,7 +12,7 @@ from src.app import dados
 from tests.apoio import texto_exibido
 
 PASTA_APP = Path(__file__).resolve().parents[1] / "src" / "app"
-PAGINA = PASTA_APP / "pages" / "4_Brasil_por_Regiao.py"
+PAGINA = PASTA_APP / "paginas" / "4_Brasil_por_Regiao.py"
 
 REGIOES = pd.DataFrame(
     [

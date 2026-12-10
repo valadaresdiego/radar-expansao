@@ -16,7 +16,7 @@ from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
-PAGINA = PASTA_APP / "pages" / "3_Municipios.py"
+PAGINA = PASTA_APP / "paginas" / "3_Municipios.py"
 
 RECORTES = pd.DataFrame(
     {

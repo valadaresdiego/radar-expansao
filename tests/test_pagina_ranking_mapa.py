@@ -21,7 +21,7 @@ from src.app import dados
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
-PAGINA = PASTA_APP / "pages" / "1_Ranking.py"
+PAGINA = PASTA_APP / "paginas" / "1_Ranking.py"
 
 RECORTES = pd.DataFrame(
     [("SE", "Sudeste", "MG"), ("SE", "Sudeste", "SP"), ("S", "Sul", "RS")],
