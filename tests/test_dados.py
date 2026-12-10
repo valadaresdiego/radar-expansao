@@ -19,6 +19,7 @@ import pytest
 import streamlit as st
 from psycopg.types.numeric import FloatLoader
 
+from src import db
 from src.app import dados
 
 PASTA_APP = Path(dados.__file__).resolve().parent
@@ -156,7 +157,8 @@ def test_ranking_e_fn_ranking_tem_as_mesmas_colunas():
         (lambda: dados.ler_contexto_macro(), "SQL_CONTEXTO_MACRO", {"meses": 24}),
         (lambda: dados.ler_contexto_macro(None), "SQL_CONTEXTO_MACRO", {"meses": None}),
         (lambda: dados.ler_pesos(), "SQL_PESOS", {"vertical": "academia"}),
-        (lambda: dados.ler_execucoes(5), "SQL_EXECUCOES", {"limite": 5}),
+        (lambda: dados.ler_execucoes(5), "SQL_EXECUCOES",
+         {"limite": 5, "minutos_travada": db.MINUTOS_EXECUCAO_TRAVADA}),
         (lambda: dados.ler_posicoes_municipio("3106200"), "SQL_POSICOES_MUNICIPIO", {"municipio_id": "3106200"}),
         (lambda: dados.ler_etapas(uuid.UUID(int=1)), "SQL_ETAPAS", {"execucao_id": str(uuid.UUID(int=1))}),
         (lambda: dados.ler_checagens("x"), "SQL_CHECAGENS", {"execucao_id": "x"}),
@@ -426,7 +428,7 @@ def test_termometro(gold_sintetica):
 
 
 def test_frescor_e_execucoes(gold_sintetica):
-    agora = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    agora = datetime.now(timezone.utc)  # a idade da "rodando" é medida pelo relógio do banco
     nova_execucao(gold_sintetica, "sucesso", agora - timedelta(days=3), agora - timedelta(days=3, minutes=-5))
     falha = nova_execucao(gold_sintetica, "falha", agora - timedelta(days=1), agora - timedelta(days=1, minutes=-1))
     nova_execucao(gold_sintetica, "rodando", agora)
@@ -451,6 +453,27 @@ def test_frescor_e_execucoes(gold_sintetica):
     assert list(dados.ler_etapas(falha)["tabela"]) == ["bcb_sgs"]
     assert list(dados.ler_checagens(falha)["checagem"]) == ["regioes_5", "ufs_27"]
     assert dados.ler_tamanho_banco() > 0
+
+
+def test_execucao_travada_vira_falha_no_banner_e_travada_na_lista(gold_sintetica):
+    agora = datetime.now(timezone.utc)
+    limite = timedelta(minutes=db.MINUTOS_EXECUCAO_TRAVADA)
+    sucesso_em = agora - timedelta(days=1)
+    nova_execucao(gold_sintetica, "sucesso", sucesso_em, sucesso_em)
+    nova_execucao(gold_sintetica, "rodando", agora - limite + timedelta(minutes=5))
+
+    assert list(dados.ler_execucoes()["status"]) == ["rodando", "sucesso"]
+    assert dados.ler_frescor()["ultima_status"] == "sucesso"
+
+    travada_em = agora - limite - timedelta(minutes=5)
+    nova_execucao(gold_sintetica, "rodando", travada_em)
+    st.cache_data.clear()
+
+    assert list(dados.ler_execucoes()["status"]) == ["rodando", "travada", "sucesso"]
+    frescor = dados.ler_frescor()
+    assert (frescor["ultima_status"], frescor["ultima_iniciado_em"]) == ("falha", travada_em)
+    assert pd.isna(frescor["ultima_finalizado_em"])
+    assert frescor["ultimo_sucesso_em"] == sucesso_em
 
 
 def test_resumo_ia_como_radar_app(gold_sintetica):

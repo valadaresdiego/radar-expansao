@@ -185,6 +185,15 @@ def test_ultima_execucao_falhou_avisa_com_a_data_dos_dados():
     assert "02/12/2026 às 09:00" in avisos[0].mensagem  # data dos dados exibidos
 
 
+def test_falha_sem_hora_do_fim_usa_a_do_inicio():
+    """Execução travada: o processo morreu antes de gravar o fim (issue #84)."""
+    sucesso = AGORA - timedelta(days=2)
+    travada = {**frescor(sucesso, "falha"), "ultima_iniciado_em": AGORA - timedelta(hours=3)}
+    avisos = c.avaliar_frescor(travada, AGORA)
+    assert [a.nivel for a in avisos] == ["falha"]
+    assert "04/12/2026 às 06:00" in avisos[0].mensagem
+
+
 def test_falha_e_dados_velhos_mostram_os_dois_avisos():
     sucesso = AGORA - timedelta(days=10)
     avisos = c.avaliar_frescor(frescor(sucesso, "falha", AGORA), AGORA)

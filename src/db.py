@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 
 TAMANHO_MAX_ERRO = 1000
 TAMANHO_MAX_DETALHE_CHECAGEM = 500
+# ``rodando`` há mais que isto = processo que morreu no meio (issue #84, spec.md §11). Tem de passar do
+# maior ``timeout-minutes`` dos workflows (40 min).
+MINUTOS_EXECUCAO_TRAVADA = 60
 
 
 def descrever_url(url: str) -> str:
@@ -103,6 +106,26 @@ def finalizar_execucao(conn: psycopg.Connection, execucao_id, status: str, erro:
         (status, erro, execucao_id),
     )
     log.info("Execução %s finalizada: %s", execucao_id, status)
+
+
+def encerrar_execucoes_travadas(conn: psycopg.Connection) -> int:
+    """Fecha como ``falha`` as execuções ``rodando`` há mais de ``MINUTOS_EXECUCAO_TRAVADA``. Devolve quantas.
+
+    O processo delas morreu sem registrar o fim (timeout do Actions, queda de conexão). ``finalizado_em``
+    fica NULL, porque a hora do fim não é conhecida.
+    """
+    travadas = conn.execute(
+        "UPDATE ops.execucao SET status = 'falha', erro = %s"
+        " WHERE status = 'rodando' AND iniciado_em < now() - make_interval(mins => %s)"
+        " RETURNING execucao_id",
+        (
+            f"Execução interrompida: sem registro do fim depois de {MINUTOS_EXECUCAO_TRAVADA} minutos",
+            MINUTOS_EXECUCAO_TRAVADA,
+        ),
+    ).fetchall()
+    for (execucao_id,) in travadas:
+        log.warning("Execução %s estava travada em rodando; marcada como falha", execucao_id)
+    return len(travadas)
 
 
 def registrar_checagens(conn: psycopg.Connection, execucao_id, camada: str, resultados) -> None:

@@ -24,6 +24,7 @@ ID_SUCESSO = "00000000-0000-0000-0000-000000000001"
 ID_FALHA = "00000000-0000-0000-0000-000000000003"
 ID_VAZIA = "00000000-0000-0000-0000-000000000004"
 MB = 1024 * 1024
+SEM_FIM = ("rodando", "travada")  # "travada" não existe em ops: dados.SQL_EXECUCOES a deriva de "rodando"
 
 
 @pytest.fixture(autouse=True)
@@ -38,8 +39,8 @@ def execucao(id_, dias, status, escopo="todas", erro=None):
     return {
         "execucao_id": id_,
         "iniciado_em": inicio,
-        "finalizado_em": None if status == "rodando" else inicio + timedelta(seconds=125),
-        "duracao_s": None if status == "rodando" else 125.0,
+        "finalizado_em": None if status in SEM_FIM else inicio + timedelta(seconds=125),
+        "duracao_s": None if status in SEM_FIM else 125.0,
         "gatilho": "agenda",
         "escopo": escopo,
         "modo": "incremental",
@@ -212,6 +213,17 @@ def test_execucao_rodando_tem_duracao_ausente(estado):
     assert pd.isna(elemento.value.loc[0, "Duração"])  # ausente no dado, nunca zero
     assert texto_exibido(elemento).loc[0, "Duração"] == "—"
     assert any("em andamento" in t for t in textos(app.info))
+
+
+def test_execucao_travada_aparece_destacada(estado):
+    estado["execucoes"] = [execucao(ID_VAZIA, 1, "travada"), *EXECUCOES]
+    app = rodar()
+    assert not app.exception
+    execs = texto_exibido(next(d for d in app.dataframe if "Gatilho" in d.value.columns))
+    assert execs.loc[0, "Status"] == "Possivelmente travada"
+    assert any("provavelmente foi interrompida" in t for t in textos(app.warning))
+    assert not any("em andamento" in t for t in textos(app.info))
+    assert not any("sem falhas" in t for t in textos(app.success))
 
 
 def test_pagina_so_consulta_gold_e_ops(estado, monkeypatch):
