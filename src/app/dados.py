@@ -385,6 +385,9 @@ def ler_termometro() -> Termometro:
 
 # --- Operação (ops) -----------------------------------------------------------------------
 
+# Execução ``rodando`` além de db.MINUTOS_EXECUCAO_TRAVADA morreu no meio (issue #84, spec.md §11). A idade é
+# medida aqui, na consulta, e não na tela: com o cache de 1 h, a tela poderia julgar travada uma execução
+# que já terminou.
 SQL_FRESCOR = """
 SELECT (SELECT max(finalizado_em) FROM ops.execucao WHERE status = 'sucesso') AS ultimo_sucesso_em,
        u.status AS ultima_status,
@@ -392,9 +395,9 @@ SELECT (SELECT max(finalizado_em) FROM ops.execucao WHERE status = 'sucesso') AS
        u.finalizado_em AS ultima_finalizado_em
 FROM (SELECT 1) AS um
 LEFT JOIN LATERAL (
-    SELECT status, iniciado_em, finalizado_em
+    SELECT CASE status WHEN 'rodando' THEN 'falha' ELSE status END AS status, iniciado_em, finalizado_em
     FROM ops.execucao
-    WHERE status <> 'rodando'
+    WHERE status <> 'rodando' OR iniciado_em < now() - make_interval(mins => %(minutos_travada)s::int)
     ORDER BY iniciado_em DESC
     LIMIT 1
 ) AS u ON true
@@ -403,7 +406,9 @@ LEFT JOIN LATERAL (
 SQL_EXECUCOES = """
 SELECT execucao_id, iniciado_em, finalizado_em,
        extract(epoch FROM finalizado_em - iniciado_em)::float AS duracao_s,
-       gatilho, escopo, modo, status, erro
+       gatilho, escopo, modo, erro,
+       CASE WHEN status = 'rodando' AND iniciado_em < now() - make_interval(mins => %(minutos_travada)s::int)
+            THEN 'travada' ELSE status END AS status
 FROM ops.execucao
 ORDER BY iniciado_em DESC
 LIMIT %(limite)s::int
@@ -433,9 +438,9 @@ def ler_frescor() -> dict:
 
     ``ultimo_sucesso_em``: ``max(finalizado_em)`` das execuções ``sucesso`` (a data dos dados
     exibidos). ``ultima_status``/``ultima_iniciado_em``/``ultima_finalizado_em``: a execução mais
-    recente que já terminou (``rodando`` é ignorada). Tudo ``None`` se ``ops.execucao`` está vazia.
+    recente que já terminou (``rodando`` é ignorada; a travada conta como ``falha``). Tudo ``None`` se ``ops.execucao`` está vazia.
     """
-    return montar_registro(executar_consulta(SQL_FRESCOR)) or {
+    return montar_registro(executar_consulta(SQL_FRESCOR, {"minutos_travada": db.MINUTOS_EXECUCAO_TRAVADA})) or {
         "ultimo_sucesso_em": None,
         "ultima_status": None,
         "ultima_iniciado_em": None,
@@ -445,8 +450,12 @@ def ler_frescor() -> dict:
 
 @st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
 def ler_execucoes(limite: int = LIMITE_EXECUCOES_PADRAO) -> pd.DataFrame:
-    """Últimas ``limite`` execuções de ``ops.execucao``, da mais recente para a mais antiga."""
-    return executar_consulta(SQL_EXECUCOES, {"limite": int(limite)})
+    """Últimas ``limite`` execuções de ``ops.execucao``, da mais recente para a mais antiga.
+
+    ``status`` é o de ``ops.execucao``, mais ``travada`` (``rodando`` que morreu no meio).
+    """
+    parametros = {"limite": int(limite), "minutos_travada": db.MINUTOS_EXECUCAO_TRAVADA}
+    return executar_consulta(SQL_EXECUCOES, parametros)
 
 
 @st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)

@@ -15,6 +15,9 @@ fecha o registro com o status:
 - ``falha``: exceção não tratada. Grava ``erro`` e o processo sai com código 1, para o
   GitHub Actions ficar vermelho. ``sucesso`` e ``parcial`` saem com 0.
 
+Processo que morre no meio deixa a execução em ``rodando``: a execução seguinte a fecha como ``falha``
+(``db.encerrar_execucoes_travadas``).
+
 Transações: a conexão é aberta em ``autocommit``. Cada registro em ``ops`` é confirmado na
 hora, e cada indicador coletado fica em sua própria transação (``conn.transaction()``): se a
 coleta de um indicador quebra, só ele é desfeito. A gold e as checagens dela rodam numa
@@ -378,6 +381,7 @@ def executar(
     if fonte not in FONTES:
         raise ValueError(f"Fonte inválida: {fonte!r} (use {', '.join(FONTES)})")
     modo = "full" if full else "incremental"
+    db.encerrar_execucoes_travadas(conn)
     execucao_id = db.iniciar_execucao(conn, gatilho or determinar_gatilho(), fonte, modo)
     try:
         sessao = sessao or criar_sessao()

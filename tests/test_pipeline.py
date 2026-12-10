@@ -5,6 +5,7 @@ transação desfeita no fim; os ``conn.transaction()`` do pipeline viram savepoi
 """
 
 import contextlib
+from datetime import timedelta
 
 import psycopg
 import pytest
@@ -131,6 +132,44 @@ def test_helpers_de_ops(conn_teste):
     assert len(erro) == db.TAMANHO_MAX_ERRO
 
 
+def abrir_execucao_antiga(conn, minutos: int, status: str = "rodando"):
+    """Execução que começou há ``minutos`` e não registrou o fim."""
+    return conn.execute(
+        "INSERT INTO ops.execucao (gatilho, escopo, modo, status, iniciado_em)"
+        " VALUES ('agenda', 'bcb', 'incremental', %s, now() - %s::interval) RETURNING execucao_id",
+        (status, timedelta(minutes=minutos)),
+    ).fetchone()[0]
+
+
+def test_encerrar_execucoes_travadas(conn_teste):
+    limite = db.MINUTOS_EXECUCAO_TRAVADA
+    travada = abrir_execucao_antiga(conn_teste, limite + 1)
+    em_andamento = abrir_execucao_antiga(conn_teste, limite - 1)
+    parcial = abrir_execucao_antiga(conn_teste, limite + 1, status="parcial")
+
+    assert db.encerrar_execucoes_travadas(conn_teste) == 1
+
+    status, finalizado_em, erro, *_ = ler_execucao(conn_teste, travada)
+    assert (status, finalizado_em) == ("falha", None)  # a hora do fim não é conhecida
+    assert f"{limite} minutos" in erro
+    assert ler_execucao(conn_teste, em_andamento)[0] == "rodando"
+    assert ler_execucao(conn_teste, parcial)[0] == "parcial"
+    assert db.encerrar_execucoes_travadas(conn_teste) == 0
+
+
+def test_limite_de_execucao_travada_passa_do_timeout_dos_workflows(pasta_fixtures):
+    """Um limite menor marcaria como travada uma execução que ainda pode estar rodando."""
+    pasta = pasta_fixtures.parents[1] / ".github" / "workflows"
+    timeouts = [
+        int(linha.split(":")[1])
+        for nome in ("bcb.yml", "ibge.yml")
+        for linha in (pasta / nome).read_text(encoding="utf-8").splitlines()
+        if linha.strip().startswith("timeout-minutes:")
+    ]
+    assert len(timeouts) == 2
+    assert db.MINUTOS_EXECUCAO_TRAVADA > max(timeouts)
+
+
 def test_listar_indicadores_vem_de_dim_indicador(conn_teste):
     assert pipeline.listar_indicadores(conn_teste, "BCB") == ["selic_meta", "dolar"]
     assert pipeline.listar_indicadores(conn_teste, "IBGE") == [
@@ -155,6 +194,16 @@ def test_bcb_caminho_feliz_sem_pastas_sql(conn_teste, mock_http, pasta_fixtures,
     assert etapa[:3] == ("bronze", "bcb_sgs", "sucesso")
     assert etapa[3] == len(mock_http.calls) > 0  # uma linha nova por janela coletada
     assert etapa[4] == "séries: selic_meta, dolar"
+
+
+def test_execucao_nova_encerra_a_que_travou(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):
+    travada = abrir_execucao_antiga(conn_teste, db.MINUTOS_EXECUCAO_TRAVADA + 1)
+    mockar_bcb(mock_http, pasta_fixtures)
+
+    resultado = rodar(conn_teste, "bcb")
+
+    assert ler_execucao(conn_teste, travada)[0] == "falha"
+    assert resultado.status == "sucesso"
 
 
 def test_segunda_execucao_nao_grava_nada_novo(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):

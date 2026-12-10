@@ -20,8 +20,14 @@ log = logging.getLogger(__name__)
 
 LIMITE_BANCO_MB = 500  # Supabase free (spec.md §13.3)
 ALERTA_BANCO = 0.8  # acima de 80% do limite, avisa
-ROTULOS_STATUS = {"sucesso": "Sucesso", "parcial": "Parcial", "falha": "Falha", "rodando": "Rodando"}
-CORES_STATUS = {"sucesso": "#1b7f3b", "parcial": "#b26a00", "falha": "#c62828", "rodando": "#1565c0"}
+# "travada" não existe em ops: dados.ler_execucoes a deriva de uma "rodando" antiga (issue #84)
+ROTULOS_STATUS = {
+    "sucesso": "Sucesso", "parcial": "Parcial", "falha": "Falha", "rodando": "Rodando",
+    "travada": "Possivelmente travada",
+}
+CORES_STATUS = {
+    "sucesso": "#1b7f3b", "parcial": "#b26a00", "falha": "#c62828", "rodando": "#1565c0", "travada": "#c62828",
+}
 ROTULOS_GATILHO = {"agenda": "Agenda", "manual": "Manual"}
 ROTULOS_ESCOPO = {"bcb": "BCB", "ibge": "IBGE", "todas": "Todas"}
 ROTULOS_MODO = {"incremental": "Incremental", "full": "Completa"}
@@ -200,6 +206,12 @@ try:
     execucao = linhas[escolhida]
     if execucao["status"] == "rodando":
         st.info("Esta execução ainda está em andamento.", icon=":material/hourglass_top:")
+    elif execucao["status"] == "travada":
+        st.warning(
+            "Esta execução não registrou o fim: provavelmente foi interrompida no meio (tempo esgotado ou queda "
+            "de conexão). Os dados no ar podem ser da execução anterior.",
+            icon=":material/hourglass_disabled:",
+        )
     etapas = dados.ler_etapas(escolhida)
     checagens = dados.ler_checagens(escolhida)
 except (psycopg.Error, ErroConfiguracao):
