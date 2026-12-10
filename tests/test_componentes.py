@@ -15,6 +15,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
 from src.app import dados
+from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -353,3 +354,82 @@ def test_sem_banco_mostra_erro_amigavel(monkeypatch):
     assert app.error[0].value == c.MENSAGEM_ERRO_BANCO
     assert "senha123" not in str(app.error[0].value)
     assert not app.title  # a página parou antes do conteúdo
+
+
+# --- Tabelas: número ordena como número, tela em pt-BR (issue #80) ---------------------------
+
+
+def tabela_exemplo() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "Município": ["Grande", "Pequena", "Sem dado"],
+            "População": [1000.0, 200.0, None],
+            "Ano": pd.array([2025, 2025, None], dtype="Int64"),
+            "PIB per capita": [31418.4, 9000.0, float("nan")],
+            "Crescimento": [1.5555, -0.2, None],
+        }
+    )
+
+
+FORMATOS_EXEMPLO = {
+    "População": c.formatar_numero,
+    "Ano": c.formatar_ano,
+    "PIB per capita": c.formatar_moeda,
+    "Crescimento": lambda v: c.formatar_percentual(v, 2, com_sinal=True),
+}
+
+
+def test_estilizar_tabela_mantem_os_numeros_para_a_ordenacao():
+    dados_tabela = c.estilizar_tabela(tabela_exemplo(), FORMATOS_EXEMPLO).data
+    for coluna in FORMATOS_EXEMPLO:
+        assert pd.api.types.is_float_dtype(dados_tabela[coluna]), coluna
+    assert dados_tabela["População"].tolist()[:2] == [1000.0, 200.0]
+    assert dados_tabela.sort_values("População")["Município"].tolist()[:2] == ["Pequena", "Grande"]
+    assert dados_tabela["Município"].tolist() == ["Grande", "Pequena", "Sem dado"]  # texto fica texto
+
+
+def test_estilizar_tabela_mostra_pt_br_e_ausente_como_traco():
+    exibida = texto_exibido(c.estilizar_tabela(tabela_exemplo(), FORMATOS_EXEMPLO))
+    assert exibida.loc[0].tolist() == ["Grande", "1.000", "2025", "R$ 31.418", "+1,56%"]
+    assert exibida.loc[1].tolist() == ["Pequena", "200", "2025", "R$ 9.000", "-0,20%"]
+    assert exibida.loc[2].tolist() == ["Sem dado", "—", "—", "—", "—"]  # nunca zero
+
+
+def test_estilizar_tabela_nao_mexe_no_dataframe_original():
+    tabela = tabela_exemplo().astype({"População": "object"})
+    c.estilizar_tabela(tabela, FORMATOS_EXEMPLO)
+    assert tabela["População"].dtype == object
+
+
+def test_estilizar_tabela_recusa_texto_em_coluna_numerica():
+    tabela = tabela_exemplo().assign(População=["1.000", "200", "—"])
+    with pytest.raises((ValueError, TypeError)):
+        c.estilizar_tabela(tabela, FORMATOS_EXEMPLO)
+
+
+@pytest.mark.parametrize("valor, esperado", [(2025, "2025"), (2025.0, "2025"), (None, "—"), (float("nan"), "—")])
+def test_formatar_ano_sem_separador_de_milhar(valor, esperado):
+    assert c.formatar_ano(valor) == esperado
+
+
+def test_renderizar_tabela_mostra_traco_no_ausente(monkeypatch):
+    """A grade escreve "None" em célula vazia, mesmo com o texto do Styler; o ``placeholder`` corrige."""
+    chamadas = []
+
+    def dataframe_novo(data=None, *, hide_index=None, width=None, placeholder=None):
+        chamadas.append((hide_index, placeholder))
+
+    monkeypatch.setattr(st, "dataframe", dataframe_novo)
+    c.renderizar_tabela(c.estilizar_tabela(tabela_exemplo(), FORMATOS_EXEMPLO))
+    assert chamadas == [(True, "—")]
+
+
+def test_renderizar_tabela_funciona_em_streamlit_sem_placeholder(monkeypatch):
+    chamadas = []
+
+    def dataframe_antigo(data=None, *, hide_index=None, width=None):
+        chamadas.append(hide_index)
+
+    monkeypatch.setattr(st, "dataframe", dataframe_antigo)
+    c.renderizar_tabela(c.estilizar_tabela(tabela_exemplo(), FORMATOS_EXEMPLO), hide_index=False)
+    assert chamadas == [False]

@@ -42,31 +42,39 @@ CORES_CRITERIOS = {
 
 
 def montar_tabela_top(ranking: pd.DataFrame, limite: int = TOP_TABELA) -> pd.DataFrame:
-    """Tabela exibida: posição, município, UF, principal motivo, nota de cada critério e nota final."""
+    """Posição, município, UF, principal motivo, nota de cada critério e nota final, com os números como
+    números: é por eles que o clique no cabeçalho ordena. O texto pt-BR vem de ``estilizar_top``."""
     linhas = []
     for _, linha in ranking.head(limite).iterrows():
         principal = componentes.identificar_criterio_principal(linha)
         registro = {
-            "Posição": f"{'★ ' if linha['posicao'] <= TOP_DESTAQUE else ''}{int(linha['posicao'])}º",
+            "Posição": linha["posicao"],
             "Município": linha["nome"],
             "UF": linha["uf_sigla"],
             "Principal motivo": CRITERIOS[principal].nome if principal else TRACO,
         }
         for criterio in CRITERIOS.values():
-            registro[criterio.nome] = formatar_numero(linha[criterio.coluna_nota], 1)
-        registro["Nota final"] = formatar_numero(linha["score"], 1)
+            registro[criterio.nome] = linha[criterio.coluna_nota]
+        registro["Nota final"] = linha["score"]
         linhas.append(registro)
     return pd.DataFrame(linhas)
 
 
-def destacar_top(tabela: pd.DataFrame):
-    """Styler: fundo e negrito nas linhas do top 5 (a estrela na posição cobre quem não vê a cor)."""
+def formatar_posicao(posicao) -> str:
+    """``3`` → ``"★ 3º"``; fora do top 5, sem a estrela: ``"6º"``."""
+    return f"{'★ ' if posicao <= TOP_DESTAQUE else ''}{int(posicao)}º"
+
+
+def estilizar_top(tabela: pd.DataFrame):
+    """Styler: números em pt-BR e fundo e negrito no top 5 (a estrela na posição cobre quem não vê a cor)."""
+    colunas_nota = [*(criterio.nome for criterio in CRITERIOS.values()), "Nota final"]
+    formatos = {"Posição": formatar_posicao, **dict.fromkeys(colunas_nota, componentes.formatar_nota)}
 
     def estilo(linha: pd.Series) -> list[str]:
-        destaque = linha.name < TOP_DESTAQUE
+        destaque = linha["Posição"] <= TOP_DESTAQUE
         return ["background-color: rgba(76, 120, 168, 0.18); font-weight: 600" if destaque else ""] * len(linha)
 
-    return tabela.style.apply(estilo, axis=1)
+    return componentes.estilizar_tabela(tabela, formatos).apply(estilo, axis=1)
 
 
 def montar_grafico(ranking: pd.DataFrame, limite: int = TOP_TABELA) -> go.Figure:
@@ -128,7 +136,7 @@ def montar_tabela_sem_dados(sem_dados: pd.DataFrame) -> pd.DataFrame:
         {
             "Município": sem_dados["nome"],
             "UF": sem_dados["uf_sigla"],
-            "População": [formatar_numero(p) for p in sem_dados["populacao"]],
+            "População": sem_dados["populacao"],
             "Motivo": [m if not componentes.eh_ausente(m) else TRACO for m in sem_dados["motivo_exclusao"]],
         }
     )
@@ -291,7 +299,7 @@ def renderizar_tabela(ranking: pd.DataFrame) -> None:
         "Cada nota vai de 0 a 100 e compara a cidade com as demais elegíveis do filtro."
     )
     tabela = montar_tabela_top(ranking)
-    st.dataframe(destacar_top(tabela), hide_index=True, width="stretch")
+    componentes.renderizar_tabela(estilizar_top(tabela))
 
 
 def renderizar_exportacao(ranking: pd.DataFrame, filtros: componentes.Filtros, hoje=None) -> None:
@@ -344,7 +352,8 @@ def renderizar_sem_dados(sem_dados: pd.DataFrame) -> None:
         f"{len(sem_dados)} município(s) do filtro ficam fora do ranking porque falta algum indicador. "
         "Eles não recebem nota zero: simplesmente não são comparados."
     )
-    st.dataframe(montar_tabela_sem_dados(sem_dados), hide_index=True, width="stretch")
+    tabela = componentes.estilizar_tabela(montar_tabela_sem_dados(sem_dados), {"População": formatar_numero})
+    componentes.renderizar_tabela(tabela)
 
 
 def renderizar_mapa(ranking: pd.DataFrame, filtros: componentes.Filtros) -> None:

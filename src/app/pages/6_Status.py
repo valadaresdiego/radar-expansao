@@ -87,14 +87,15 @@ def renderizar_execucoes(execucoes: pd.DataFrame) -> None:
     tabela = pd.DataFrame(
         {
             "Início": execucoes["iniciado_em"].map(componentes.formatar_data_hora),
-            "Duração": execucoes["duracao_s"].map(formatar_duracao),
+            "Duração": execucoes["duracao_s"],
             "Gatilho": execucoes["gatilho"].map(lambda v: rotulo(ROTULOS_GATILHO, v)),
             "Escopo": execucoes["escopo"].map(lambda v: rotulo(ROTULOS_ESCOPO, v)),
             "Modo": execucoes["modo"].map(lambda v: rotulo(ROTULOS_MODO, v)),
             "Status": execucoes["status"].map(lambda v: rotulo(ROTULOS_STATUS, v)),
         }
     )
-    st.dataframe(tabela.style.apply(pintar_status, subset=["Status"]), hide_index=True, width="stretch")
+    estilizada = componentes.estilizar_tabela(tabela, {"Duração": formatar_duracao})
+    componentes.renderizar_tabela(estilizada.apply(pintar_status, subset=["Status"]))
 
 
 def renderizar_problemas(execucao, etapas: pd.DataFrame, checagens: pd.DataFrame) -> None:
@@ -133,11 +134,11 @@ def renderizar_etapas(etapas: pd.DataFrame) -> None:
             "Camada": etapas["camada"],
             "Tabela": etapas["tabela"],
             "Status": etapas["status"].map(lambda v: "Falha" if v == "falha" else "Sucesso"),
-            "Inseridas": etapas["linhas_inseridas"].map(componentes.formatar_numero),
-            "Atualizadas": etapas["linhas_atualizadas"].map(componentes.formatar_numero),
-            "Descartadas": etapas["linhas_descartadas"].map(componentes.formatar_numero),
+            "Inseridas": etapas["linhas_inseridas"],
+            "Atualizadas": etapas["linhas_atualizadas"],
+            "Descartadas": etapas["linhas_descartadas"],
             "Nulos": etapas["nulos"].map(formatar_nulos),
-            "Duração": etapas["duracao_ms"].map(lambda v: formatar_duracao(v / 1000 if not componentes.eh_ausente(v) else None)),
+            "Duração": pd.to_numeric(etapas["duracao_ms"]) / 1000,  # em segundos
             "Detalhe": etapas["detalhe"].map(lambda v: componentes.TRACO if componentes.eh_ausente(v) else v),
         }
     )
@@ -145,7 +146,14 @@ def renderizar_etapas(etapas: pd.DataFrame) -> None:
     def pintar_falha(linha: pd.Series) -> list[str]:
         return ["background-color: #fdecea; color: #7f1d1d" if linha["Status"] == "Falha" else "" for _ in linha]
 
-    st.dataframe(tabela.style.apply(pintar_falha, axis=1), hide_index=True, width="stretch")
+    formatos = {
+        "Inseridas": componentes.formatar_numero,
+        "Atualizadas": componentes.formatar_numero,
+        "Descartadas": componentes.formatar_numero,
+        "Duração": formatar_duracao,
+    }
+    estilizada = componentes.estilizar_tabela(tabela, formatos)
+    componentes.renderizar_tabela(estilizada.apply(pintar_falha, axis=1))
 
 
 def renderizar_checagens(checagens: pd.DataFrame) -> None:

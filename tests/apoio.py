@@ -7,9 +7,14 @@ import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
+import pandas as pd
 import psycopg
+from pandas.io.formats.style import Styler
 from psycopg.types.json import Jsonb
+from streamlit import dataframe_util
+from streamlit.elements.lib.pandas_styler_utils import marshall_styler
 
 from src.ingestao import ibge, particionador
 from src.ingestao.http import calcular_hash
@@ -251,3 +256,19 @@ def carregar_macro(conn, ler=ler_fixture):
         conn, "10_silver", {"execucao_id": execucao_id, "data_referencia": DATA_REFERENCIA}
     )
     return execucao_id, dados
+
+
+# --- app: tabelas do st.dataframe (issue #80) ---
+
+
+def texto_exibido(tabela) -> pd.DataFrame:
+    """O texto que o ``st.dataframe`` mostra em cada célula, de um ``Styler`` ou de um elemento do ``AppTest``.
+
+    O ``.value`` do ``AppTest`` traz o dado (o que a ordenação usa); a tela mostra o texto do ``Styler``.
+    """
+    if isinstance(tabela, Styler):
+        proto = SimpleNamespace(styler=SimpleNamespace())  # o bastante para o marshall_styler escrever
+        marshall_styler(proto, tabela, "teste")
+    else:
+        proto = getattr(tabela.proto, "arrow_data", tabela.proto)  # aninhado nas versões novas do Streamlit
+    return dataframe_util.convert_arrow_bytes_to_pandas_df(proto.styler.display_values)

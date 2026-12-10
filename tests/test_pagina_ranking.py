@@ -18,6 +18,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
 from src.app import dados
+from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -135,10 +136,16 @@ def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
         "Posição", "Município", "UF", "Principal motivo",
         "Tamanho de mercado", "Poder de compra", "Crescimento populacional", "Dinamismo econômico", "Nota final",
     ]
-    assert tabela["Posição"].tolist()[:6] == ["★ 1º", "★ 2º", "★ 3º", "★ 4º", "★ 5º", "6º"]
+    # O dado é número (o clique no cabeçalho ordena por ele: 10 depois de 9)...
+    assert tabela["Posição"].tolist() == list(range(1, 11))
+    for coluna in (*(k.nome for k in c.CRITERIOS.values()), "Nota final"):
+        assert pd.api.types.is_float_dtype(tabela[coluna]), coluna
+    # ...e a tela mostra pt-BR.
+    tela = texto_exibido(app.dataframe[0])
+    assert tela["Posição"].tolist()[:6] == ["★ 1º", "★ 2º", "★ 3º", "★ 4º", "★ 5º", "6º"]
     primeira = banco_falso["ranking"].iloc[0]
-    assert tabela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
-    assert tabela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
+    assert tela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
+    assert tela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
     assert tabela["Principal motivo"][0] in {"Tamanho de mercado", "Poder de compra"}
 
 
@@ -215,7 +222,9 @@ def test_lista_sem_dados_mostra_motivo_e_nunca_nota(banco_falso):
 
 def test_populacao_e_motivo_ausentes_viram_traco(banco_falso):
     banco_falso["sem_dados"] = SEM_DADOS.assign(populacao=None, motivo_exclusao=None)
-    excluidos = rodar().dataframe[1].value
+    elemento = rodar().dataframe[1]
+    assert elemento.value["População"].isna().all()  # ausente no dado, nunca zero
+    excluidos = texto_exibido(elemento)
     assert excluidos["População"].tolist() == ["—"] and excluidos["Motivo"].tolist() == ["—"]
 
 
@@ -415,8 +424,8 @@ def test_csv_leva_o_ranking_completo_na_ordem_da_tela(pagina):
     assert tabela["Posição"].tolist() == [str(i) for i in range(1, 13)]
     assert tabela["Município"].tolist() == [f"Cidade {i}" for i in range(1, 13)]
     assert tabela["Top 5"].tolist() == ["Sim"] * 5 + ["Não"] * 7
-    tela = pagina.montar_tabela_top(ranking)
-    assert tabela["Nota final"].tolist()[:10] == [t.replace(".", "") for t in tela["Nota final"]]
+    tela = texto_exibido(pagina.estilizar_top(pagina.montar_tabela_top(ranking)))
+    assert tabela["Nota final"].tolist()[:10] == tela["Nota final"].tolist()
 
 
 def test_csv_ausente_vira_vazio_nunca_zero(pagina):

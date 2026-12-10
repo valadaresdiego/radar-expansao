@@ -16,17 +16,17 @@ ROTULOS_ORIGEM = {"estimativa": "Estimativa", "censo": "Censo", "interpolada": "
 SIMBOLOS_ORIGEM = {"estimativa": "circle", "censo": "diamond", "interpolada": "circle-open"}
 ROTULOS_RECORTE = {"uf": "Na UF", "regiao": "Na região", "brasil": "No Brasil"}
 
+# Coluna de ``gold.indicadores_municipio`` → cabeçalho na tabela.
 COLUNAS_TABELA = {
     "nome": "Município",
     "uf_sigla": "UF",
-    "populacao_fmt": "População",
-    "ano_populacao_fmt": "Ano da população",
-    "pib_fmt": "PIB (R$ mil)",
-    "ano_pib_fmt": "Ano do PIB",
-    "pib_pc_fmt": "PIB per capita",
-    "cagr_fmt": "Crescimento pop. (% ao ano)",
-    "dinamismo_fmt": "Dinamismo (% ao ano)",
-    "situacao": "Situação",
+    "populacao": "População",
+    "ano_populacao": "Ano da população",
+    "pib_mil_reais": "PIB (R$ mil)",
+    "ano_pib": "Ano do PIB",
+    "pib_per_capita": "PIB per capita",
+    "cagr_pop_pct": "Crescimento pop. (% ao ano)",
+    "cresc_real_pib_pc_pct": "Dinamismo (% ao ano)",
 }
 
 
@@ -50,8 +50,8 @@ def filtrar_por_populacao(df: pd.DataFrame, pop_min: int, pop_max: int) -> pd.Da
     return df[dentro]
 
 
-def formatar_ano(valor) -> str:
-    return c.TRACO if c.eh_ausente(valor) else str(int(valor))
+def formatar_taxa_tabela(valor) -> str:
+    return c.formatar_percentual(valor, 2, com_sinal=True)
 
 
 def formatar_taxa(valor) -> str:
@@ -76,19 +76,22 @@ def descrever_situacao(linha) -> str:
     return f"Sem dados suficientes: {motivo}" if not c.eh_ausente(motivo) else "Sem dados suficientes"
 
 
-def preparar_tabela(df: pd.DataFrame) -> pd.DataFrame:
-    """Texto pt-BR por coluna; ausente vira ``—``, nunca zero."""
-    t = pd.DataFrame(index=df.index)
-    t["nome"], t["uf_sigla"] = df["nome"], df["uf_sigla"]
-    t["populacao_fmt"] = df["populacao"].map(c.formatar_numero)
-    t["ano_populacao_fmt"] = df["ano_populacao"].map(formatar_ano)
-    t["pib_fmt"] = df["pib_mil_reais"].map(c.formatar_numero)
-    t["ano_pib_fmt"] = df["ano_pib"].map(formatar_ano)
-    t["pib_pc_fmt"] = df["pib_per_capita"].map(c.formatar_moeda)
-    t["cagr_fmt"] = df["cagr_pop_pct"].map(lambda v: c.formatar_percentual(v, 2, com_sinal=True))
-    t["dinamismo_fmt"] = df["cresc_real_pib_pc_pct"].map(lambda v: c.formatar_percentual(v, 2, com_sinal=True))
-    t["situacao"] = df.apply(descrever_situacao, axis=1)
-    return t
+FORMATOS_TABELA = {
+    "População": c.formatar_numero,
+    "Ano da população": c.formatar_ano,
+    "PIB (R$ mil)": c.formatar_numero,
+    "Ano do PIB": c.formatar_ano,
+    "PIB per capita": c.formatar_moeda,
+    "Crescimento pop. (% ao ano)": formatar_taxa_tabela,
+    "Dinamismo (% ao ano)": formatar_taxa_tabela,
+}
+
+
+def preparar_tabela(df: pd.DataFrame):
+    """Styler da tabela: números para ordenar, pt-BR na tela; ausente aparece como ``—``, nunca zero."""
+    tabela = df[list(COLUNAS_TABELA)].rename(columns=COLUNAS_TABELA)
+    tabela["Situação"] = df.apply(descrever_situacao, axis=1)
+    return c.estilizar_tabela(tabela, FORMATOS_TABELA)
 
 
 def renderizar_situacao_ranking(linha) -> None:
@@ -179,14 +182,15 @@ def formatar_percentil(valor) -> str:
     return c.TRACO if c.eh_ausente(valor) else f"P{c.formatar_numero(valor)}"
 
 
-def montar_tabela_percentis(percentis: pd.DataFrame) -> pd.DataFrame:
-    """Linhas = critérios do ranking; colunas = UF, região e Brasil. Ausente vira ``—``."""
+def montar_tabela_percentis(percentis: pd.DataFrame):
+    """Styler: linhas = critérios do ranking; colunas = UF, região e Brasil. Ausente aparece como ``—``."""
     tabela = {}
     for _, p in percentis.iterrows():
         tabela[ROTULOS_RECORTE.get(p["recorte_tipo"], p["recorte"])] = [
-            formatar_percentil(p[criterio.coluna_nota]) for criterio in c.CRITERIOS.values()
+            p[criterio.coluna_nota] for criterio in c.CRITERIOS.values()
         ]
-    return pd.DataFrame(tabela, index=[criterio.nome for criterio in c.CRITERIOS.values()]).rename_axis("Critério")
+    tabela = pd.DataFrame(tabela, index=[criterio.nome for criterio in c.CRITERIOS.values()]).rename_axis("Critério")
+    return c.estilizar_tabela(tabela, dict.fromkeys(tabela.columns, formatar_percentil))
 
 
 def renderizar_percentis(linha) -> None:
@@ -195,7 +199,7 @@ def renderizar_percentis(linha) -> None:
     if percentis.empty:
         st.caption("Sem percentis: o município está fora do ranking da faixa padrão de população.")
         return
-    st.dataframe(montar_tabela_percentis(percentis), width="stretch")
+    c.renderizar_tabela(montar_tabela_percentis(percentis), hide_index=False)
     st.caption(
         "Percentil de 0 a 100 entre os municípios do recorte no ranking da faixa padrão "
         "(P90 = acima de 90% deles); quanto maior, melhor."
@@ -288,11 +292,7 @@ if visiveis.empty:
     st.stop()
 
 st.caption(f"{c.formatar_numero(len(visiveis))} município(s).")
-st.dataframe(
-    preparar_tabela(visiveis).rename(columns=COLUNAS_TABELA),
-    hide_index=True,
-    width="stretch",
-)
+c.renderizar_tabela(preparar_tabela(visiveis))
 
 ids = visiveis["municipio_id"].tolist()
 rotulos = dict(zip(visiveis["municipio_id"], visiveis["nome"] + " (" + visiveis["uf_sigla"].fillna(c.TRACO) + ")"))

@@ -13,6 +13,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from src.app import dados
+from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -148,7 +149,9 @@ def test_tabela_de_checagens_traz_reprovadas_primeiro_e_qualquer_nome(estado):
 
 def test_etapas_mostram_linhas_nulos_e_falha(estado):
     app = rodar()
-    etapas = next(d.value for d in app.dataframe if "Tabela" in d.value.columns)
+    elemento = next(d for d in app.dataframe if "Tabela" in d.value.columns)
+    assert elemento.value.loc[0, "Inseridas"] == 10  # dado numérico: ordena como número
+    etapas = texto_exibido(elemento)
     assert list(etapas["Status"]) == ["Sucesso", "Falha", "Sucesso"]
     assert etapas.loc[2, "Nulos"] == "populacao_estimada: 1.234"
     assert etapas.loc[0, "Nulos"] == "—"
@@ -159,7 +162,9 @@ def test_lista_de_execucoes_com_status_e_duracao(estado):
     app = rodar()
     execs = next(d.value for d in app.dataframe if "Gatilho" in d.value.columns)
     assert list(execs["Status"]) == ["Parcial", "Sucesso", "Falha"]
-    assert execs.loc[0, "Duração"] == "2 min 05 s"
+    assert execs.loc[0, "Duração"] == 125
+    tela = texto_exibido(next(d for d in app.dataframe if "Gatilho" in d.value.columns))
+    assert tela.loc[0, "Duração"] == "2 min 05 s"
     assert list(execs.columns) == ["Início", "Duração", "Gatilho", "Escopo", "Modo", "Status"]
 
 
@@ -203,8 +208,9 @@ def test_execucao_rodando_tem_duracao_ausente(estado):
     estado["execucoes"] = [execucao(ID_VAZIA, 0, "rodando"), *EXECUCOES]
     app = rodar()
     assert not app.exception
-    execs = next(d.value for d in app.dataframe if "Gatilho" in d.value.columns)
-    assert execs.loc[0, "Duração"] == "—"
+    elemento = next(d for d in app.dataframe if "Gatilho" in d.value.columns)
+    assert pd.isna(elemento.value.loc[0, "Duração"])  # ausente no dado, nunca zero
+    assert texto_exibido(elemento).loc[0, "Duração"] == "—"
     assert any("em andamento" in t for t in textos(app.info))
 
 
