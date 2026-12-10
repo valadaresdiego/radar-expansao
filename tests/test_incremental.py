@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import criar_sessao
+from tests.apoio import DATA_REFERENCIA
 
 URL_432 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados"
 URL_10813 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.10813/dados"
@@ -35,7 +36,9 @@ def url_enviada(url: str) -> str:
 
 
 def rodar(conn, fonte, **kwargs):
-    return pipeline.executar(conn, fonte, gatilho="manual", sessao=criar_sessao(0), pausa=0, **kwargs)
+    return pipeline.executar(
+        conn, fonte, gatilho="manual", sessao=criar_sessao(0), pausa=0, data_final_bcb=DATA_REFERENCIA, **kwargs
+    )
 
 
 def etapas(conn, execucao_id):
@@ -134,8 +137,7 @@ def test_watermark_bcb_em_2026_11_30_busca_desde_20_11_2026(
 ):
     semear_macro(conn_teste, "selic_meta", date(2026, 11, 30))
     semear_macro(conn_teste, "dolar", date(2026, 11, 30))
-    hoje = date.today().strftime("%d/%m/%Y")
-    mockar_bcb_janela(mock_http, pasta_fixtures, "20/11/2026", hoje)  # qualquer outra janela falha
+    mockar_bcb_janela(mock_http, pasta_fixtures, "20/11/2026", "03/12/2026")  # qualquer outra janela falha
 
     resultado = rodar(conn_teste, "bcb")
 
@@ -154,7 +156,9 @@ def test_bcb_sem_watermark_busca_desde_data_inicio_carga(conn_teste, mock_http, 
         " RETURNING execucao_id"
     ).fetchone()[0]
 
-    bcb.coletar_serie(conn_teste, execucao, "selic_meta", sessao=criar_sessao(0), incremental=True)
+    bcb.coletar_serie(
+        conn_teste, execucao, "selic_meta", data_final=DATA_REFERENCIA, sessao=criar_sessao(0), incremental=True
+    )
 
     assert mock_http.calls[0].request.params["dataInicial"] == inicio.strftime("%d/%m/%Y")
 
@@ -179,7 +183,7 @@ def test_duas_execucoes_bcb_no_mesmo_dia_gravam_zero_na_segunda(
 ):
     semear_macro(conn_teste, "selic_meta", date(2026, 11, 30))
     semear_macro(conn_teste, "dolar", date(2026, 11, 30))
-    mockar_bcb_janela(mock_http, pasta_fixtures, "20/11/2026", date.today().strftime("%d/%m/%Y"))
+    mockar_bcb_janela(mock_http, pasta_fixtures, "20/11/2026", "03/12/2026")
 
     primeira = rodar(conn_teste, "bcb")
     linhas = contar(conn_teste, "bronze.bcb_sgs")

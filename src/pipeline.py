@@ -43,6 +43,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from datetime import date
 
 import psycopg
 import requests
@@ -235,11 +236,16 @@ def coletar_malhas(
 
 
 def coletar_bcb(
-    conn: psycopg.Connection, execucao_id, sessao: requests.Session, incremental: bool = False
+    conn: psycopg.Connection,
+    execucao_id,
+    sessao: requests.Session,
+    incremental: bool = False,
+    data_final: date | None = None,
 ) -> int:
     """Séries do BCB SGS → bronze. Devolve quantas séries falharam.
 
     ``incremental``: cada série parte de ``max(data)`` da silver menos 10 dias (spec.md §7).
+    ``data_final``: último dia pedido à API; padrão = hoje.
 
     Série que falha (``ErroColeta`` em qualquer janela) é desfeita inteira e registrada
     com a URL; as demais seguem.
@@ -251,7 +257,12 @@ def coletar_bcb(
         try:
             with conn.transaction():
                 inseridas += bcb.coletar_serie(
-                    conn, execucao_id, indicador, sessao=sessao, incremental=incremental
+                    conn,
+                    execucao_id,
+                    indicador,
+                    data_final=data_final,
+                    sessao=sessao,
+                    incremental=incremental,
                 )
         except ErroColeta as erro:
             registrar_falha_coleta(conn, execucao_id, "bcb_sgs", indicador, erro.url, erro.status, erro.mensagem)
@@ -370,10 +381,12 @@ def executar(
     sessao: requests.Session | None = None,
     pausa: float | None = None,
     reconectar: Reconectar | None = None,
+    data_final_bcb: date | None = None,
 ) -> Resultado:
     """Uma execução completa do pipeline. Exceção não tratada → ``falha`` gravada e relançada.
 
     ``reconectar`` abre uma conexão nova para gravar a ``falha`` quando ``conn`` caiu.
+    ``data_final_bcb``: último dia pedido ao BCB; padrão = hoje. Os testes fixam a data por aqui.
     """
     if fonte not in FONTES:
         raise ValueError(f"Fonte inválida: {fonte!r} (use {', '.join(FONTES)})")
@@ -387,7 +400,9 @@ def executar(
             falhas += coletar_ibge(conn, execucao_id, sessao, pausa, incremental=not full)
             falhas += coletar_malhas(conn, execucao_id, sessao, pausa, incremental=not full)
         if fonte in ("bcb", "todas"):
-            falhas += coletar_bcb(conn, execucao_id, sessao, incremental=not full)
+            falhas += coletar_bcb(
+                conn, execucao_id, sessao, incremental=not full, data_final=data_final_bcb
+            )
         checagem_falhou = executar_transformacao(conn, execucao_id)
         if not checagem_falhou:  # gold nova e já confirmada; resumo_ia.executar nunca levanta (spec.md §11.1)
             resumo_ia.executar(conn, execucao_id)

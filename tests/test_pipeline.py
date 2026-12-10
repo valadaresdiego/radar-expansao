@@ -14,6 +14,7 @@ from src import db, pipeline
 from src.ingestao import ibge
 from src.ingestao.http import criar_sessao
 from src.transformacao import runner
+from tests.apoio import DATA_REFERENCIA
 
 URL_432 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados"
 URL_10813 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.10813/dados"
@@ -38,6 +39,7 @@ def mockar_bcb(mock_http, pasta_fixtures):
 
 def rodar(conn, fonte="bcb", **kwargs):
     kwargs.setdefault("gatilho", "manual")
+    kwargs.setdefault("data_final_bcb", DATA_REFERENCIA)
     return pipeline.executar(conn, fonte, sessao=criar_sessao(0), pausa=0, **kwargs)
 
 
