@@ -966,7 +966,11 @@ docker compose down               # apaga o banco de teste
 3. A conexão usa o mesmo **pooler em modo session (IPv4)** do §9.4.
 4. O app é **público** (exigência do desafio). Por isso ele só tem a role `radar_app`, sem acesso a `bronze` e `silver`, e nunca a `SUPABASE_DB_URL` do pipeline.
 5. O link público vai no topo do `README.md` e no material de entrega.
-6. O deploy é contínuo: todo push na `main` republica o app.
+6. O deploy é contínuo: todo push na `main` republica o app. **A troca dos módulos importados pode falhar** (issue #108): em 09/12/2026 o app rodou a página nova com o `src/app/componentes.py` antigo e quebrou com `AttributeError`. Depois de todo merge que mexa em `src/app/`, `src/config.py`, `src/db.py` ou `requirements.txt`:
+   1. Abrir o link público e conferir as 7 páginas do menu.
+   2. Se alguma mostrar `AttributeError` ou `ImportError` de um módulo de `src/`, apagar o app em https://share.streamlit.io e recriá-lo com a mesma URL, como nos itens 1 e 2 desta seção (o secret precisa ser colado de novo). **Reboot app não resolveu** em 09/12.
+
+   Uma verificação automática dentro do app foi descartada: a causa não foi confirmada, e a checagem só trocaria uma mensagem de erro por outra.
 
 ---
 
@@ -1168,6 +1172,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 | Projeto free do Supabase é pausado após 7 dias sem atividade | Dashboard sem banco | O cron diário do BCB mantém o projeto ativo |
 | GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Alerta de frescor > 7 dias no dashboard; reativar o workflow |
 | App do Streamlit Community Cloud hiberna sem acessos | Primeiro acesso demora e mostra a tela de "acordar o app" | Abrir o link antes de qualquer apresentação; a hibernação não afeta os dados |
+| Streamlit Cloud mantém módulo antigo depois de um push (issue #108) | Página quebra com `AttributeError` no app publicado | Conferir o link depois do merge; se quebrar, apagar e recriar o app (§9.5) |
 | IBGE muda a tabela do IPCA (nova estrutura de pesos, como a 7060 substituiu a anterior em 2020) | IPCA para de atualizar | Checagem não bloqueante de mês faltando (§11); conferir `/metadados` na carga completa |
 | IA inventa número no resumo (R15) | Diretor decide com dado falso | Validação automática de todo número contra a entrada; reprovado não é publicado (§11.1); a tela mostra o ranking ao lado do texto |
 | Limite de 500 MB do Supabase free | Bronze cresce | Dedup por hash; carga completa do IBGE ≈ 10 MB; a malha (qualidade mínima) soma ~11 MB nas três camadas (§3.4); monitorar o tamanho na página de Status |

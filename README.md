@@ -162,6 +162,7 @@ As variáveis de ambiente estão em [`.env.example`](.env.example) e no `spec.md
 **Deploy:**
 - O app publicado roda no Streamlit Community Cloud, com o arquivo `src/app/main.py`, Python 3.12 e só o secret `SUPABASE_DB_URL_APP` (role `radar_app`).
 - Os workflows usam os secrets `SUPABASE_DB_URL` e `GROQ_API_KEY` do GitHub.
+- Depois de um merge que mexe no app, confira o link público: o Streamlit Cloud pode manter um módulo antigo em memória. Se uma página quebrar com `AttributeError`, recrie o app (`spec.md` §9.5).
 - Passo a passo no `spec.md` §9.4 e §9.5.
 
 ## Testes
