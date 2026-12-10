@@ -32,7 +32,8 @@ SINAIS = pd.DataFrame(
         ("selic", date(2026, 12, 3), 14.25, date(2025, 12, 3), 15.0, -0.75, "p.p.", "favoravel",
          "Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)"),
         ("ipca_12m", date(2026, 11, 1), 4.1, date(2026, 8, 1), 4.0, 0.1, "p.p.", "neutro",
-         "Subiu 0,10 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p.; desfavorável se subir ≥ 0,25 p.p.)"),
+         "Subiu 0,10 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p. e estiver em até 4,5%; "
+         "desfavorável se subir ≥ 0,25 p.p.)"),
         ("dolar", date(2026, 12, 3), 5.5, date(2025, 12, 3), 5.0, 10.0, "%", "desfavoravel",
          "Subiu 10,00% em 12 meses (favorável se cair ≥ 5%; desfavorável se subir ≥ 10%)"),
     ],

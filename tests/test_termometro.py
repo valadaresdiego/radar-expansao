@@ -115,6 +115,38 @@ def test_ipca_limites(conn_teste, base, atual, esperado):
 @pytest.mark.parametrize(
     ("base", "atual", "esperado"),
     [
+        (D("10.67"), D("10.38"), "neutro"),        # 2022-01, o caso da issue #61: caiu 0,29 com IPCA de 10,38%
+        (D("4.82"), D("4.51"), "neutro"),          # 2024-01: 0,01 acima do teto
+        (D("4.82"), D("4.50"), "favoravel"),       # no teto: inclusivo
+        (D("4.82"), D("4.49"), "favoravel"),
+        (D("10.00"), D("10.25"), "desfavoravel"),  # o teto só trava o favorável
+        (D("10.00"), D("10.00"), "neutro"),        # acima do teto, sem variação: não vira desfavorável
+    ],
+)
+def test_ipca_acima_do_teto_nunca_e_favoravel(conn_teste, base, atual, esperado):
+    montar(conn_teste, ipca=(base, atual))
+    rodar(conn_teste)
+    assert sinais(conn_teste)["ipca_12m"][0] == esperado
+
+
+def test_teto_do_ipca_tira_o_expandir_agora(conn_teste):
+    # 2024-01, o único mês do histórico em que o teto muda o veredito (spec.md §5.6)
+    montar(conn_teste, selic=FAV["selic"], ipca=(D("4.82"), D("4.51")), dolar=NEU["dolar"])
+    rodar(conn_teste)
+    assert veredito(conn_teste) == [("Expandir com cautela", 1, 0, SELIC_ATUAL)]
+
+
+def test_teto_vale_so_para_o_ipca(conn_teste):
+    # Selic de 10% e dólar de R$ 4,75 passam de 4,5 e seguem favoráveis
+    montar(conn_teste, selic=FAV["selic"], dolar=FAV["dolar"])
+    rodar(conn_teste)
+    s = sinais(conn_teste)
+    assert (s["selic"][0], s["dolar"][0]) == ("favoravel", "favoravel")
+
+
+@pytest.mark.parametrize(
+    ("base", "atual", "esperado"),
+    [
         (D("5.0000"), D("4.7500"), "favoravel"),    # -5% exato
         (D("5.0000"), D("5.5000"), "desfavoravel"),  # +10% exato
         (D("5.0000"), D("4.7600"), "neutro"),       # -4,8%
@@ -277,7 +309,8 @@ def test_regra_com_virgula_decimal(conn_teste):
         "Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)"
     )
     assert s["ipca_12m"][3] == (
-        "Subiu 0,25 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p.; desfavorável se subir ≥ 0,25 p.p.)"
+        "Subiu 0,25 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p. e estiver em até 4,5%; "
+        "desfavorável se subir ≥ 0,25 p.p.)"
     )
     assert s["dolar"][3] == (
         "Subiu 10,00% em 12 meses (favorável se cair ≥ 5%; desfavorável se subir ≥ 10%)"
