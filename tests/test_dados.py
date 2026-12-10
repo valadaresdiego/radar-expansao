@@ -421,7 +421,7 @@ def test_fontes_macro_como_radar_app(gold_sintetica):
 def test_termometro(gold_sintetica):
     termometro = dados.ler_termometro()
     assert list(termometro.sinais["indicador"]) == ["selic", "ipca_12m", "dolar"]
-    assert termometro.sinais["sinal"].iloc[1] is None
+    assert pd.isna(termometro.sinais["sinal"].iloc[1])
     assert termometro.veredito["veredito"] == "Expandir com cautela"
 
 
