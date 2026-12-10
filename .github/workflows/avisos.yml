@@ -1,0 +1,88 @@
+name: Avisos
+
+# Abre uma issue quando algo passaria despercebido na aba Actions (spec §9.4):
+# 1. o Pipeline BCB ou o Pipeline IBGE terminou sem sucesso;
+# 2. a main está há 45 dias sem commit (com 60, o GitHub desativa os workflows agendados).
+# Aviso repetido vira comentário na issue que ainda está aberta.
+on:
+  # Nomes dos workflows (campo "name"), não dos arquivos. Roda sempre a versão deste arquivo na main.
+  workflow_run:
+    workflows: [Pipeline BCB, Pipeline IBGE]
+    types: [completed]
+  schedule:
+    - cron: '0 11 * * 1'
+  workflow_dispatch:
+    inputs:
+      dias:
+        description: Dias sem commit na main para avisar (0 força o aviso, para testar)
+        type: string
+        default: '45'
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  avisar:
+    # Qualquer conclusão diferente de sucesso avisa: failure, timed_out, cancelled, startup_failure.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Montar o aviso de falha
+        if: github.event_name == 'workflow_run'
+        env:
+          NOME: ${{ github.event.workflow_run.name }}
+          CONCLUSAO: ${{ github.event.workflow_run.conclusion }}
+          LINK: ${{ github.event.workflow_run.html_url }}
+          EVENTO: ${{ github.event.workflow_run.event }}
+          RAMO: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          echo "TITULO=Falha no $NOME" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/corpo.md" <<FIM
+          O **$NOME** terminou com \`$CONCLUSAO\`.
+
+          - Execução: $LINK
+          - Disparo: \`$EVENTO\`, na branch \`$RAMO\`
+
+          Abra o link para ver o passo que falhou. Depois de corrigir, rode de novo em Actions → $NOME → Run workflow e feche esta issue.
+          FIM
+
+      - name: Montar o aviso de inatividade
+        if: github.event_name != 'workflow_run'
+        env:
+          LIMITE_DIAS: ${{ inputs.dias || '45' }}
+        run: |
+          ultimo=$(gh api 'repos/{owner}/{repo}/commits?per_page=1' --jq '.[0].commit.committer.date')
+          dias=$(( ($(date -u +%s) - $(date -u -d "$ultimo" +%s)) / 86400 ))
+          echo "Último commit na main: $ultimo ($dias dia(s))"
+          if (( dias < LIMITE_DIAS )); then exit 0; fi
+          echo "TITULO=A agenda do pipeline pode ser desativada por inatividade" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/corpo.md" <<FIM
+          A \`main\` está há **$dias dia(s)** sem commit. Com 60 dias sem atividade no repositório, o GitHub desativa os workflows agendados, e o Radar para de atualizar.
+
+          - **Antes disso:** faça um commit na \`main\`.
+          - **Se já desativou:** em Actions, abra cada workflow e clique em Enable workflow (ou rode \`gh workflow enable bcb.yml\`, e o mesmo com \`ibge.yml\` e \`avisos.yml\`).
+          FIM
+
+      - name: Publicar o aviso
+        if: env.TITULO != ''
+        env:
+          DONO: ${{ github.repository_owner }}
+        run: |
+          # Só vale issue aberta por este robô: o repositório é público e qualquer um pode copiar o título.
+          numero=$(gh api -X GET 'repos/{owner}/{repo}/issues' -f state=open -f creator='github-actions[bot]' -f per_page=100 \
+            --jq 'map(select(.title == env.TITULO and .pull_request == null)) | .[0].number // empty')
+          if [ -n "$numero" ]; then
+            gh issue comment "$numero" --body-file "$RUNNER_TEMP/corpo.md"
+          else
+            gh issue create --title "$TITULO" --body-file "$RUNNER_TEMP/corpo.md" --assignee "$DONO"
+          fi
