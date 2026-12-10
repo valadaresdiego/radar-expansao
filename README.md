@@ -60,7 +60,7 @@ Todos os indicadores mostram a fonte e o ano de referência.
 
 A regra existe num só lugar, a função SQL `gold.fn_ranking`, e os pesos vêm da tabela `gold.pesos_ranking`. O pipeline e o dashboard usam a mesma função.
 
-**Termômetro:** três sinais (Selic em 12 meses, IPCA acumulado em 12 meses comparado com 3 meses antes e dólar em 12 meses), cada um favorável, neutro ou desfavorável. Com 2 ou mais favoráveis e nenhum desfavorável, o veredito é "Expandir agora". Com 2 ou mais desfavoráveis, "Esperar". Nos demais casos, "Expandir com cautela". Os limiares foram calibrados com o histórico desde 2019 (`spec.md` §5.6).
+**Termômetro:** três sinais (Selic em 12 meses, IPCA acumulado em 12 meses comparado com 3 meses antes, que só conta como favorável em até 4,5%, e dólar em 12 meses), cada um favorável, neutro ou desfavorável. Com 2 ou mais favoráveis e nenhum desfavorável, o veredito é "Expandir agora". Com 2 ou mais desfavoráveis, "Esperar". Nos demais casos, "Expandir com cautela". Os limiares foram calibrados com o histórico desde 2019 (`spec.md` §5.6).
 
 **Limitações:** PIB per capita não é renda das famílias; o PIB municipal sai com cerca de 2 anos de atraso; a concorrência não é medida. O ranking é um filtro inicial, não a decisão final.
 

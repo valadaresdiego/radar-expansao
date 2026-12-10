@@ -717,23 +717,35 @@ Base: `silver.fato_indicador_macro`. "Valor base" = último valor com `data ≤ 
 | Indicador | Origem | Comparação | Favorável | Desfavorável | Neutro |
 |---|---|---|---|---|---|
 | `selic` | BCB 432 | atual − 12 meses antes (p.p.) | ≤ −0,50 | ≥ +0,50 | entre os dois |
-| `ipca_12m` | IBGE 7060/2265 | atual − 3 meses antes (p.p.) | ≤ −0,25 | ≥ +0,25 | entre os dois |
+| `ipca_12m` | IBGE 7060/2265 | atual − 3 meses antes (p.p.) | ≤ −0,25 **e** valor atual ≤ 4,5% | ≥ +0,25 | demais casos |
 | `dolar` | BCB 10813 | (atual / 12 meses antes − 1) × 100 | ≤ −5% | ≥ +10% | entre os dois |
 
-A zona neutra de ±0,25 p.p. no IPCA evita que oscilações mínimas troquem o sinal.
+A zona neutra de ±0,25 p.p. no IPCA evita que oscilações mínimas troquem o sinal. O teto de 4,5% evita que inflação alta, mesmo em queda, conte como favorável (issue #61, abaixo).
 
 **Calibração (issue #23, `analise/calibracao_termometro.sql`, silver de 2026-12-04: Selic e dólar desde 2019-01, IPCA desde 2020-01).** Recalculando os 3 sinais e o veredito no fim de cada mês, com a regra acima:
 - **Selic ±0,5 p.p.: mantido.** Em 84 meses de sinal, 46% favorável, 51% desfavorável e só 2% neutro; a Selic se move em passos de 0,25 p.p. e o comparativo é de 12 meses, então a faixa quase nunca decide (±0,25 daria 0% neutro, ±1,0 daria 12%). Os episódios saem certos: favorável de 2020-01 a 2021-04 (queda até a mínima de 2%, de 2020-08 a 2021-02, e ainda favorável nos dois meses seguintes à primeira alta, por causa da base de 12 meses), desfavorável de 2021-05 a 2023-07 (ciclo de alta de 2% para 13,75%) e de 2024-12 a 2026-03 (alta até 15%). A defasagem é de 12 meses por construção: a Selic parada num patamar alto continua desfavorável até a base sair do ciclo de alta.
 - **Dólar −5%/+10%: mantido.** 29% favorável, 44% neutro, 27% desfavorável. O choque de 2020 (+17% a +44% em 12 meses, até +43,6% em 2020-10) e o de 2024-25 (+14% a +28%, de 2024-06 a 2025-03, exceto 2024-09) saem desfavoráveis; a valorização do real de 2022 (−16,8% em 2022-03) e a de 2025-26 (de −6,8% a −11,9%) saem favoráveis. A assimetria é intencional (equipamento importado: a alta pesa mais que a queda ajuda). Alternativas pioram: −10% deixaria só 8% dos meses favoráveis; +5% deixaria 38% desfavoráveis.
 - **IPCA ±0,10 p.p. → ±0,25 p.p.: ajustado.** Com ±0,10, só 6% dos meses ficavam neutros (a mediana de |variação| em 3 meses é 0,64 p.p. e o 10º percentil é 0,18), ou seja, a faixa não filtrava ruído e o sinal virava "subiu ou caiu"; o sinal trocava direto de favorável para desfavorável (ou o inverso) 8 vezes, contra 2 com ±0,25 (27% neutro). O efeito no veredito é pequeno: de 2020-12 a 2026-12, "Expandir agora" vai de 9 para 8 meses e "Esperar" fica em 22. ±0,25 também deixa neutros meses em que a inflação estava alta e só oscilou para baixo (por exemplo 2021-12 e 2022-02, com IPCA entre 10,1% e 10,5%).
-- **Limitações conhecidas, fora do escopo desta calibração.** O sinal olha a variação, não o nível: com IPCA de 10,4% em 2022-01 (−0,29 p.p. em 3 meses) o sinal é favorável. A janela de 12 meses da Selic atrasa a virada do ciclo. O IPCA do mês só existe depois do dia 10 do mês seguinte, então a leitura de fim de mês na análise é um pouco otimista quanto à disponibilidade.
+- **Limitações conhecidas, fora do escopo desta calibração.** O sinal olhava só a variação do IPCA, não o nível (resolvido na issue #61, abaixo). A janela de 12 meses da Selic atrasa a virada do ciclo. O IPCA do mês só existe depois do dia 10 do mês seguinte, então a leitura de fim de mês na análise é um pouco otimista quanto à disponibilidade.
+
+**Nível do IPCA (issue #61, decidido em 2026-12-10).** Só pela variação, o IPCA de 10,38% em 2022-01 (−0,29 p.p. em 3 meses) saía favorável. Regra adotada, a **B**: acima de 4,5% a queda vale neutro. Vereditos no fim de cada mês, de 2020-12 a 2026-12 (73 meses; séries públicas do BCB e do IBGE coletadas em 2026-12-10; Parte 3 de `analise/calibracao_termometro.sql`):
+
+| Regra | IPCA em 2022-01 | Sinais do IPCA que mudam | Expandir agora | Com cautela | Esperar | Vereditos que mudam |
+|---|---|---|---|---|---|---|
+| A. Só a variação (até a #61) | favorável | – | 8 | 43 | 22 | – |
+| **B. Acima de 4,5%, nunca favorável (adotada)** | neutro | 14 | 7 | 44 | 22 | 1 (2024-01) |
+| C. Acima do teto da meta do ano, sempre desfavorável | desfavorável | 23 | 7 | 28 | 38 | 17 |
+
+- A C foi descartada porque trata inflação em queda como ruim: de 2022-07 a 2023-02, com o IPCA caindo de 10,1% para 5,6%, o veredito seria `Esperar` em todos os meses.
+- 4,5% é o teto da meta de inflação vigente (3% ± 1,5 p.p., meta contínua desde 2025). É um valor fixo: se o CMN mudar a meta, ajuste `teto_favoravel` no `VALUES`. Com o teto de cada ano na B, o único veredito que muda é o mesmo.
 
 Regras de cálculo (`20_gold/04_termometro.sql`):
 - Data atual = maior data com valor não nulo; valor base = último valor não nulo com `data ≤ data_atual − intervalo` (a base que cai num fim de semana pega a sexta anterior). Selic usa o indicador `selic_meta`.
 - A comparação usa a variação em `numeric` exato, sem arredondar, com limites inclusivos. `variacao` guarda o valor exato; o texto da `regra` mostra a variação truncada (em direção a zero) em 2 casas, para o número exibido nunca atingir um limite que o sinal não atingiu.
-- `regra` é texto pronto para a tela, em pt-BR com vírgula decimal: `Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)`. Verbos `Caiu`/`Subiu`; variação exatamente zero: `Ficou estável (0,00 p.p.) em 12 meses (…)`.
+- `regra` é texto pronto para a tela, em pt-BR com vírgula decimal: `Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)`. No IPCA, o teto entra no texto: `(favorável se cair ≥ 0,25 p.p. e estiver em até 4,5%; …)`. Verbos `Caiu`/`Subiu`; variação exatamente zero: `Ficou estável (0,00 p.p.) em 12 meses (…)`.
 - Sem dado (indicador sem valor, ou sem valor na data base): a linha continua existindo (sempre 3 sinais), com `sinal` NULL e `regra` = `Sem dado: …`; `variacao` e `unidade_variacao` ficam NULL. Esse sinal não conta como favorável nem desfavorável.
-- Os limiares ficam num `VALUES` no topo do SQL (único lugar da calibração).
+- O teto do IPCA é inclusivo (em 4,50% a queda ainda é favorável) e não mexe no desfavorável.
+- Os limiares e o teto (`teto_favoravel`, `NULL` em quem não tem) ficam num `VALUES` no topo do SQL (único lugar da calibração).
 
 **Veredito** (PRD §8): ≥ 2 favoráveis e 0 desfavoráveis → `Expandir agora`; ≥ 2 desfavoráveis → `Esperar`; demais → `Expandir com cautela`. A `data_referencia` do veredito é a maior `data_referencia` dos sinais (`radar.data_referencia`, ou `current_date` sem o parâmetro, se nenhum sinal tem dado, pois é PK). Sempre 1 linha.
 
@@ -1130,7 +1142,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 | Integração — alertas da gold | Caminho feliz (7 checagens, `bloqueante = false`, todas passam) e um caso de falha por checagem (linha a menos, cobertura 99,9% no limite, mês faltando, mês corrente ausente, Selic nula, sinal incoerente, IPCA atrasado, tabelas vazias). Reprovação não bloqueante mantém o `COMMIT` e a execução termina em `sucesso` | pytest contra `TEST_DB_URL` (`tests/test_gold_alertas.py`) |
 | Integração — data de referência | Nenhum teste lê o relógio: `tests/apoio.py::DATA_REFERENCIA` (2026-12-03) vai como `radar.data_referencia` para a silver, a gold e as checagens, e as séries sintéticas se ancoram nela. `contexto_macro` roda com três datas de referência (ago/2026, fev/2027, dez/2026) e o fim da série segue a data; com string vazia o fim é o mês de `current_date` | pytest contra `TEST_DB_URL` (`tests/test_gold_macro.py`) |
 | Integração — série do município | `gold.serie_municipio`: município sintético com estimativa, Censo e ano interpolado (origem e base por ano); PIB per capita e `pib_pc_uf` do último ano iguais aos de `indicadores_municipio`; ausentes NULL; reconstrução idempotente; etapa em `ops.execucao_etapa`; `radar_app` lê | pytest contra `TEST_DB_URL` (`tests/test_gold_serie_municipio.py`) |
-| Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
+| Integração — termômetro | Tabela de casos: Selic −0,5 / 0 / +0,5; IPCA −0,25 / +0,25 e teto de 4,5%; dólar −5% / +10%; combinações de veredito | pytest contra `TEST_DB_URL` com séries sintéticas |
 | Malha (R13) | Coletor: URL e parâmetros (`qualidade=minima`, `intrarregiao=municipio`), uma chamada por UF, gravação inteira na bronze, idempotência por hash, incremental só nas UFs sem malha, erro HTTP de uma UF registrado sem derrubar as demais. SQL: bronze → silver → gold com código de 7 dígitos, município sem geometria fora da gold, Feature sem município descartada e contada, upsert sem ruído. `radar_app` lê `gold.malha_municipio` e não lê `bronze.ibge_malhas` nem `silver.dim_malha_municipio`. `dados.ler_malha` parametrizada. Página: cor pelo `score` do ranking da tela, cinza fora do ranking, hover pt-BR, filtro, Brasil inteiro, malha vazia; anéis na convenção do d3 (externo horário, buracos anti-horários; fixture real do AC, `MultiPolygon`, idempotência) | pytest + `responses` com fixtures reais (`ibge_malhas_12_ac.json`, `ibge_malhas_14_rr.json`, `ibge_malhas_53_df.json`) e `ibge_localidades_br`; `tests/test_malha.py` (contra `TEST_DB_URL`) e `tests/test_pagina_ranking_mapa.py` (sem banco) |
 | Integração — role `radar_app` | `SELECT` em `silver.dim_uf` (e em toda tabela bronze/silver) → *permission denied*; `gold.*`, `ops.*` e `gold.fn_ranking` → ok; nenhuma escrita nem `CREATE`; tabela nova em `gold`/`ops` já legível; DDL idempotente e sem senha | pytest contra `TEST_DB_URL` com `SET LOCAL ROLE radar_app` num savepoint (`tests/test_role_radar_app.py`) |
 | Integração — pesos personalizados | `fn_ranking(p_pesos)` com os pesos da tabela = resultado padrão; outros pesos mudam score e contribuições e Σ contrib = score; `p_pesos` vale sem a tabela; soma ≠ 1, critério faltando ou sobrando, peso negativo ou > 1, valor não numérico e não objeto levantam `invalid_parameter_value`; assinatura e `DEFAULT`s; `radar_app` executa a nova assinatura (`tests/test_ranking.py`, `tests/test_role_radar_app.py`) | pytest contra `TEST_DB_URL` |
@@ -1185,6 +1197,6 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 | A faixa 100–500 mil é a certa? Capitais devem ser excluídas mesmo dentro da faixa? | Cliente | Não |
 | Os pesos 30/30/25/15 refletem a estratégia da rede? | Cliente + consultoria | Não |
 
-Resolvidas por calibração (issue #23, §5.6): os limiares do termômetro foram conferidos no histórico desde 2019; Selic ±0,5 p.p. e dólar −5%/+10% mantidos, IPCA ajustado de ±0,10 para ±0,25 p.p.
+Resolvidas por calibração (issue #23, §5.6): os limiares do termômetro foram conferidos no histórico desde 2019; Selic ±0,5 p.p. e dólar −5%/+10% mantidos, IPCA ajustado de ±0,10 para ±0,25 p.p. Depois, o IPCA ganhou o teto de 4,5% para o sinal favorável (issue #61, §5.6).
 
 Resolvidas por esta spec (eram bloqueantes no PRD §13): tabelas e séries exatas (§2, ADR-5), método do crescimento populacional (§5.2, ADR-4), onde o pipeline roda (§9.4, ADR-1) e onde o dashboard é hospedado (§9.5, ADR-6, exigência do desafio).
