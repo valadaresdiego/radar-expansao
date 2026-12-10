@@ -883,6 +883,7 @@ Comportamentos:
 ```
 radar-expansao/
 ├── .github/workflows/
+│   ├── avisos.yml              # issue automática de falha ou inatividade (§9.4)
 │   ├── bcb.yml                 # cron dias úteis
 │   └── ibge.yml                # cron semanal (segunda-feira)
 ├── src/
@@ -953,12 +954,16 @@ docker compose down               # apaga o banco de teste
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `GROQ_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
 3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências (Python 3.12, cache de pip) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
-   - `permissions: contents: read`; actions fixadas em tag de major (`actions/checkout@v4`, `actions/setup-python@v5`).
+   - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v4.4.0`). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
+5. **Avisos (`avisos.yml`, issue #82).** Abre uma issue atribuída ao dono do repositório. Se a issue do mesmo título ainda está aberta, comenta nela; por isso, feche-a quando resolver. Só considera issues abertas pelo `github-actions[bot]`, porque o repositório é público.
+   - **Falha:** roda no `workflow_run` dos dois pipelines e avisa em qualquer conclusão diferente de `success` (inclusive timeout e cancelamento). Fica fora do `bcb.yml` e do `ibge.yml` para só ele ter `issues: write`, e não faz checkout nem recebe secrets. O `workflow_run` usa a versão do arquivo que está na `main`. Uma execução `parcial` sai com código 0 (§11) e não gera aviso.
+   - **Inatividade:** toda segunda, avisa se o último commit da `main` tem 45 dias ou mais, porque o GitHub desativa workflows agendados de repositório público depois de 60 dias sem atividade. A saída é um commit na `main` ou, se já desativou, `gh workflow enable <arquivo>`. Um keep-alive automático foi descartado: ele fabrica atividade para contornar a regra, e o GitHub desativou o repositório de uma action popular para isso (`gautamkrishnar/keepalive-workflow`).
+   - **Para testar:** inatividade, `gh workflow run avisos.yml -f dias=0`; falha, disparar `bcb.yml` numa branch descartável em que o pipeline termina com `exit 1` antes de tocar no banco.
 
 ### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
 1. Em https://share.streamlit.io, criar o app apontando para o repositório no GitHub, branch `main`, arquivo principal `src/app/main.py`, Python 3.12. As dependências saem do `requirements.txt` da raiz.
@@ -1170,7 +1175,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 | Defasagem do PIB (~2 anos) | Ranking usa PIB de 2023 | Ano de referência visível na tela (R7) |
 | Denominador do PIB pc em anos ≤ 2021 vem de estimativas da base 2010 | Dinamismo enviesado para cidades superestimadas | Uso em percentil e peso de 15%; limitação documentada; revisitar quando houver 2024+ de PIB |
 | Projeto free do Supabase é pausado após 7 dias sem atividade | Dashboard sem banco | O cron diário do BCB mantém o projeto ativo |
-| GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Alerta de frescor > 7 dias no dashboard; reativar o workflow |
+| GitHub desativa cron após 60 dias sem atividade no repositório | Pipeline para | Aviso por issue aos 45 dias sem commit (`avisos.yml`, §9.4); alerta de frescor > 7 dias no dashboard; reativar o workflow |
 | App do Streamlit Community Cloud hiberna sem acessos | Primeiro acesso demora e mostra a tela de "acordar o app" | Abrir o link antes de qualquer apresentação; a hibernação não afeta os dados |
 | Streamlit Cloud mantém módulo antigo depois de um push (issue #108) | Página quebra com `AttributeError` no app publicado | Conferir o link depois do merge; se quebrar, apagar e recriar o app (§9.5) |
 | IBGE muda a tabela do IPCA (nova estrutura de pesos, como a 7060 substituiu a anterior em 2020) | IPCA para de atualizar | Checagem não bloqueante de mês faltando (§11); conferir `/metadados` na carga completa |
