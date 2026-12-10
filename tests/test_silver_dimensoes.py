@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from src.ingestao import ibge
 from src.ingestao.http import calcular_hash
 from src.transformacao import runner
-from tests.apoio import DATA_REFERENCIA
+from tests.apoio import DATA_REFERENCIA, ler_fixture
 
 pytestmark = pytest.mark.integracao
 
@@ -75,13 +75,27 @@ def localidades(carregar_fixture):
     return carregar_fixture("ibge_localidades_br")
 
 
-@pytest.fixture
-def carregado(conn_teste, localidades):
+def montar_carregado(conn):
     """Fixture na bronze e 10_silver/ executada uma vez; devolve o ``execucao_id``."""
-    gravar_localidades(conn_teste, localidades)
-    execucao_id = nova_execucao(conn_teste)
-    executar(conn_teste, execucao_id)
+    gravar_localidades(conn, ler_fixture("ibge_localidades_br"))
+    execucao_id = nova_execucao(conn)
+    executar(conn, execucao_id)
     return execucao_id
+
+
+CENARIOS = {"carregado": montar_carregado}
+
+
+@pytest.fixture
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def carregado(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("carregado")
 
 
 def test_arquivos_da_pasta_em_ordem():

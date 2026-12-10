@@ -31,6 +31,7 @@ from tests.apoio import (
     B,
     C,
     E,
+    carregar_silver_sintetica,
     gravar_agregado,
     gravar_fatos,
     gravar_ipca_silver,
@@ -61,10 +62,29 @@ def coluna(conn, nome) -> dict:
     return dict(conn.execute(f"SELECT municipio_id, {nome} FROM gold.indicadores_municipio").fetchall())
 
 
+def montar_gold(conn):
+    executar_gold(conn)
+    return conn
+
+
+CENARIOS = {"silver_sintetica": carregar_silver_sintetica, "gold": montar_gold}
+
+
 @pytest.fixture
-def gold(silver_sintetica):
-    executar_gold(silver_sintetica)
-    return silver_sintetica
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def silver_sintetica(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("silver_sintetica")
+
+
+@pytest.fixture
+def gold(silver_sintetica, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("gold")
 
 
 # --- estrutura ---------------------------------------------------------------------------------

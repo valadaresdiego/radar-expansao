@@ -12,7 +12,7 @@ import pytest
 
 from src import pipeline
 from src.transformacao import runner
-from tests.apoio import A, gravar_fatos, nova_execucao
+from tests.apoio import A, carregar_silver_sintetica, gravar_fatos, nova_execucao
 
 pytestmark = pytest.mark.integracao
 
@@ -53,11 +53,30 @@ def rodar_checagens(conn) -> dict:
     return {r.checagem: r for r in runner.coletar_checagens(conn, "90_qualidade", "gold_")}
 
 
+def montar_gold(conn):
+    execucao_id = nova_execucao(conn)
+    assert pipeline.reconstruir_gold(conn, execucao_id) is False
+    return conn, execucao_id
+
+
+CENARIOS = {"silver_sintetica": carregar_silver_sintetica, "gold_montada": montar_gold}
+
+
 @pytest.fixture
-def gold_montada(silver_sintetica):
-    execucao_id = nova_execucao(silver_sintetica)
-    assert pipeline.reconstruir_gold(silver_sintetica, execucao_id) is False
-    return silver_sintetica, execucao_id
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def silver_sintetica(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("silver_sintetica")
+
+
+@pytest.fixture
+def gold_montada(silver_sintetica, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("gold_montada")
 
 
 # --- transação --------------------------------------------------------------------------------

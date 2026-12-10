@@ -69,12 +69,11 @@ def etapa_gold(conn, execucao_id) -> tuple | None:
 MAIO = date(2026, 5, 1)  # 31/05/2026 é domingo; 29/05 é sexta
 
 
-@pytest.fixture
-def sintetico(conn_teste):
+def montar_sintetico(conn):
     """Silver com calendário e uma série sintética que começa em maio de 2026."""
-    runner.executar_pasta(conn_teste, PASTA_SILVER, {"data_referencia": DATA_REFERENCIA})
+    runner.executar_pasta(conn, PASTA_SILVER, {"data_referencia": DATA_REFERENCIA})
     gravar_fato(
-        conn_teste,
+        conn,
         "selic_meta",
         {
             date(2026, 5, 5): "14.75",
@@ -84,7 +83,7 @@ def sintetico(conn_teste):
         },
     )
     gravar_fato(
-        conn_teste,
+        conn,
         "dolar",
         {
             date(2026, 5, 4): "5.00",
@@ -95,9 +94,24 @@ def sintetico(conn_teste):
             date(2026, 6, 1): "5.50",
         },
     )
-    gravar_fato(conn_teste, "ipca_mensal", {MAIO: "0.50"})
-    gravar_fato(conn_teste, "ipca_12m", {MAIO: "4.80"})
-    return conn_teste
+    gravar_fato(conn, "ipca_mensal", {MAIO: "0.50"})
+    gravar_fato(conn, "ipca_12m", {MAIO: "4.80"})
+    return conn
+
+
+CENARIOS = {"sintetico": montar_sintetico}
+
+
+@pytest.fixture
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def sintetico(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("sintetico")
 
 
 def test_arquivo_do_contexto_macro_existe_na_pasta_gold():
