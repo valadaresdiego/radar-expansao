@@ -121,7 +121,7 @@ def textos(app) -> str:
     """Todo o texto visível (markdown, legendas, métricas), para procurar frases."""
     partes = [m.value for m in app.markdown] + [x.value for x in app.caption]
     partes += [f"{m.label} {m.value}" for m in app.metric]
-    # st.page_link (quando o arquivo da página existe) não aparece em markdown/caption.
+    # st.page_link não aparece em markdown/caption.
     partes += [link.proto.label for link in app.get("page_link")]
     return "\n".join(partes)
 
@@ -253,3 +253,48 @@ def test_resumo_so_vale_na_faixa_padrao(app_falso):
     assert not app.exception
     assert app_falso["consultas_resumo"] == []  # nem consulta
     assert "Gerado por IA" not in textos(app)
+
+
+# --- Menu lateral (issue #103) ----------------------------------------------------------------
+
+MENU = [  # (título no menu, caminho na URL pública); as URLs já foram compartilhadas e não mudam
+    ("Início", ""),
+    ("Ranking", "Ranking"),
+    ("Mercado da UF", "Mercado_da_UF"),
+    ("Municípios", "Municipios"),
+    ("Brasil por região", "Brasil_por_Regiao"),
+    ("Termômetro", "Termometro"),
+    ("Status do pipeline", "Status"),
+]
+
+
+@pytest.fixture
+def menu(app_falso, monkeypatch):
+    """Roda a Início e devolve as páginas que ela entregou ao ``st.navigation``."""
+    chamadas = []
+    navigation = st.navigation
+
+    def espiar(paginas, **kwargs):
+        chamadas.append(paginas)
+        return navigation(paginas, **kwargs)
+
+    monkeypatch.setattr(st, "navigation", espiar)
+    app = rodar()
+    assert not app.exception
+    assert len(chamadas) == 1
+    return chamadas[0]
+
+
+def test_menu_tem_os_titulos_acentuados_e_as_urls_de_sempre(menu):
+    assert [(p.title, p.url_path) for p in menu] == MENU
+
+
+def test_links_da_inicio_levam_as_paginas_do_menu(app_falso):
+    links = rodar().get("page_link")
+    assert [link.proto.page for link in links] == [url for _, url in MENU[1:]]
+    assert [link.proto.label.split(":")[0] for link in links] == [titulo for titulo, _ in MENU[1:]]
+
+
+def test_sem_pasta_pages_o_menu_automatico_nao_volta():
+    """Com páginas em ``src/app/pages/``, abrir ``/Ranking`` num processo novo não passa por ``main.py``: volta o menu "main"."""
+    assert not list((PASTA_APP / "pages").glob("*.py"))

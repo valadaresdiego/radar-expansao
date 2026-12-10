@@ -192,7 +192,7 @@ radar-expansao/
 │   ├── transformacao/
 │   │   ├── runner.py      # executa os .sql em ordem
 │   │   └── sql/           # 00_ddl, 10_silver, 20_gold, 90_qualidade
-│   └── app/               # Streamlit: main.py (Início) e pages/1_Ranking … 6_Status
+│   └── app/               # Streamlit: main.py (Início) e paginas/1_Ranking … 6_Status
 ├── tests/                 # pytest; fixtures/ com respostas reais das APIs
 ├── prompts/               # prompt versionado do resumo por IA
 ├── Contexto.md            # enunciado do desafio
