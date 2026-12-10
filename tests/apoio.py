@@ -1,9 +1,11 @@
 """Helpers de teste compartilhados (issue #53): gravação de bronze/silver e dados sintéticos.
 
-Funções puras, sem fixtures: quem precisa de fixture usa ``tests/conftest.py``.
+Sem fixtures: quem precisa de fixture usa ``tests/conftest.py``.
 """
 
 import json
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -11,6 +13,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import psycopg
+import pytest
 from pandas.io.formats.style import Styler
 from psycopg.types.json import Jsonb
 from streamlit import dataframe_util
@@ -40,6 +43,50 @@ TEMPO_MAXIMO_COMANDO = "60s"
 def conectar_teste(url: str) -> psycopg.Connection:
     """Conexão no banco de teste com ``statement_timeout`` (``TEMPO_MAXIMO_COMANDO``)."""
     return psycopg.connect(url, connect_timeout=5, options=f"-c statement_timeout={TEMPO_MAXIMO_COMANDO}")
+
+
+class PilhaDeCenarios:
+    """Cenários de um módulo de teste numa conexão só, cada um num savepoint sobre o anterior (issue #60).
+
+    O cenário fica montado de um teste para o outro. ``preparar`` só mexe no que muda: mantém o começo
+    da pilha que o teste também pede, desfaz o resto e monta o que falta. Por isso a ordem dos testes
+    não importa, e quem precisa do banco vazio usa a mesma conexão (uma segunda esperaria as travas
+    da transação do módulo).
+    """
+
+    def __init__(self, conn: psycopg.Connection):
+        self.conn = conn
+        self._pilha: list[tuple[str, ExitStack, object]] = []
+
+    def preparar(self, montadores: dict[str, Callable], pedidos: Iterable[str]) -> None:
+        """Deixa montados, na ordem de ``montadores``, só os cenários que estão em ``pedidos``."""
+        nomes = [nome for nome in montadores if nome in pedidos]
+        atuais = [nome for nome, _, _ in self._pilha]
+        iguais = 0
+        while iguais < min(len(nomes), len(atuais)) and nomes[iguais] == atuais[iguais]:
+            iguais += 1
+        self.desfazer(ate=iguais)
+        for nome in nomes[iguais:]:
+            with ExitStack() as savepoint:  # se o montador falhar, o savepoint é desfeito aqui
+                savepoint.enter_context(self.conn.transaction(force_rollback=True))
+                valor = montadores[nome](self.conn)
+                self._pilha.append((nome, savepoint.pop_all(), valor))
+
+    def desfazer(self, ate: int = 0) -> None:
+        while len(self._pilha) > ate:
+            _, savepoint, _ = self._pilha.pop()
+            savepoint.close()
+
+    def valor(self, nome: str):
+        """O que o montador do cenário devolveu."""
+        return next(v for n, _, v in self._pilha if n == nome)
+
+    @contextmanager
+    def isolar(self, montadores: dict[str, Callable], pedidos: Iterable[str]) -> Iterator[psycopg.Connection]:
+        """Cenários prontos mais um savepoint só do teste, desfeito no fim."""
+        self.preparar(montadores, pedidos)
+        with self.conn.transaction(force_rollback=True):
+            yield self.conn
 
 
 # "Hoje" dos testes de SQL: vai como ``radar.data_referencia`` (spec.md §4). Nenhum teste lê o relógio.
@@ -220,6 +267,20 @@ def gravar_ipca_silver(conn, valores: dict) -> None:
             " ON CONFLICT (indicador, data) DO UPDATE SET valor = EXCLUDED.valor",
             list(valores.items()),
         )
+
+
+def carregar_silver_sintetica(conn):
+    """Calendário, dimensões, fatos e IPCA sintéticos na silver vazia; devolve a própria ``conn``."""
+    if conn.execute("SELECT count(*) FROM silver.dim_municipio").fetchone()[0]:
+        pytest.skip("silver.dim_municipio do banco de teste não está vazia")
+    conn.execute(ARQUIVO_CALENDARIO.read_text(encoding="utf-8"))
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO silver.dim_regiao VALUES (%s, %s, %s)", REGIOES_SINTETICAS)
+        cur.executemany("INSERT INTO silver.dim_uf VALUES (%s, %s, %s, %s)", UFS_SINTETICAS)
+        cur.executemany("INSERT INTO silver.dim_municipio (municipio_id, nome, uf_id) VALUES (%s, %s, %s)", MUNICIPIOS)
+    gravar_fatos(conn, FATOS)
+    gravar_ipca_silver(conn, IPCA)
+    return conn
 
 
 # --- cenários reais (bronze das fixtures + 10_silver) ---

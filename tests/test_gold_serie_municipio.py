@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
-from tests.apoio import A, B, C, E, SEM_DADOS, gravar_fatos, nova_execucao
+from tests.apoio import A, B, C, E, SEM_DADOS, carregar_silver_sintetica, gravar_fatos, nova_execucao
 
 pytestmark = pytest.mark.integracao
 
@@ -28,10 +28,29 @@ def serie(conn, municipio_id) -> dict:
     return {l[nomes.index("ano")]: dict(zip(nomes, l)) for l in cur.fetchall()}
 
 
+def montar_gold(conn):
+    executar_gold(conn)
+    return conn
+
+
+CENARIOS = {"silver_sintetica": carregar_silver_sintetica, "gold": montar_gold}
+
+
 @pytest.fixture
-def gold(silver_sintetica):
-    executar_gold(silver_sintetica)
-    return silver_sintetica
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def silver_sintetica(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("silver_sintetica")
+
+
+@pytest.fixture
+def gold(silver_sintetica, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("gold")
 
 
 def test_serie_do_municipio_tem_estimativa_censo_e_ano_interpolado(gold):

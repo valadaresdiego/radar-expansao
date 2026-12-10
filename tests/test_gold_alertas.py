@@ -14,7 +14,7 @@ import pytest
 
 from src import pipeline
 from src.transformacao import runner
-from tests.apoio import DATA_REFERENCIA, gravar_fatos, nova_execucao
+from tests.apoio import DATA_REFERENCIA, carregar_silver_sintetica, nova_execucao
 
 pytestmark = pytest.mark.integracao
 
@@ -54,13 +54,32 @@ def rodar(conn, params=PARAMS) -> dict:
     return {r.checagem: r for r in runner.coletar_checagens(conn, "90_qualidade", "gold_02_", params)}
 
 
-@pytest.fixture
-def gold_saudavel(silver_sintetica):
-    gravar_macro(silver_sintetica)
-    reconstruir(silver_sintetica)
+def montar_gold_saudavel(conn):
+    gravar_macro(conn)
+    reconstruir(conn)
     # A silver sintética tem municípios sem dados de propósito (outros testes); aqui todos são suficientes.
-    silver_sintetica.execute("UPDATE gold.indicadores_municipio SET dados_suficientes = true, motivo_exclusao = NULL")
-    return silver_sintetica
+    conn.execute("UPDATE gold.indicadores_municipio SET dados_suficientes = true, motivo_exclusao = NULL")
+    return conn
+
+
+CENARIOS = {"silver_sintetica": carregar_silver_sintetica, "gold_saudavel": montar_gold_saudavel}
+
+
+@pytest.fixture
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def silver_sintetica(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("silver_sintetica")
+
+
+@pytest.fixture
+def gold_saudavel(silver_sintetica, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("gold_saudavel")
 
 
 def reprovadas(resultados: dict) -> dict[str, str]:

@@ -18,9 +18,12 @@ from src.transformacao import runner
 from tests.apoio import (
     ABADIA,
     BOA_ESPERANCA,
+    carregar_macro,
+    carregar_silver_ibge,
     gravar_agregado,
     gravar_bcb,
     gravar_localidades_de,
+    ler_fixture,
     nova_execucao,
     series,
 )
@@ -62,6 +65,31 @@ def valor(conn, municipio_id, ano, indicador):
 
 def nulos(estimada=0, censo=0, pib=0) -> dict:
     return {"pib": pib, "populacao_censo": censo, "populacao_estimada": estimada}
+
+
+def montar_ibge(conn):
+    nomes = ("ibge_6579_mg", "ibge_6579_5101837", "ibge_4709_mg", "ibge_5938_mg")
+    return carregar_silver_ibge(conn, *map(ler_fixture, nomes))
+
+
+CENARIOS = {"carregado": montar_ibge, "macro": carregar_macro}
+
+
+@pytest.fixture
+def conn_teste(pilha_de_cenarios, request):
+    """Uma conexão para o módulo: os cenários que o teste pede, mais um savepoint só dele."""
+    with pilha_de_cenarios.isolar(CENARIOS, request.fixturenames) as conn:
+        yield conn
+
+
+@pytest.fixture
+def carregado(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("carregado")
+
+
+@pytest.fixture
+def macro(conn_teste, pilha_de_cenarios):
+    return pilha_de_cenarios.valor("macro")
 
 
 def test_arquivo_roda_depois_das_dimensoes():

@@ -3,6 +3,7 @@
 Fixtures:
 - ``banco_teste`` (sessão): conecta em ``TEST_DB_URL`` e aplica ``00_ddl/`` (idempotente, commitado).
 - ``conn_teste`` (por teste): conexão numa transação sempre desfeita no fim.
+- ``pilha_de_cenarios`` (por módulo): cenários que ficam montados entre os testes (issue #60).
 - ``carregar_fixture(nome)``: lê ``tests/fixtures/<nome>.json``.
 - ``mock_http``: ``responses`` ativo; requisição sem mock vira ``ConnectionError``.
 - Cenários (sobre ``conn_teste``): ``carregado`` (silver das fixtures do IBGE), ``macro`` (IPCA e BCB) e
@@ -23,18 +24,12 @@ from src import config
 from src.transformacao import runner
 from tests import travas
 from tests.apoio import (
-    ARQUIVO_CALENDARIO,
-    FATOS,
-    IPCA,
-    MUNICIPIOS,
     PASTA_FIXTURES,
-    REGIOES_SINTETICAS,
-    UFS_SINTETICAS,
+    PilhaDeCenarios,
     carregar_macro,
     carregar_silver_ibge,
+    carregar_silver_sintetica,
     conectar_teste,
-    gravar_fatos,
-    gravar_ipca_silver,
 )
 
 FIXTURES_DE_BANCO = {"banco_teste", "conn_teste"}
@@ -83,6 +78,15 @@ def conn_teste(banco_teste):
     with conectar_teste(banco_teste) as conn:
         with conn.transaction(force_rollback=True):
             yield conn
+
+
+@pytest.fixture(scope="module")
+def pilha_de_cenarios(banco_teste):
+    """Cenários montados uma vez por módulo (issue #60). O módulo redefine ``conn_teste`` sobre ela."""
+    with conectar_teste(banco_teste) as conn, conn.transaction(force_rollback=True):
+        pilha = PilhaDeCenarios(conn)
+        yield pilha
+        pilha.desfazer()
 
 
 @pytest.fixture
@@ -147,16 +151,7 @@ def macro(conn_teste, carregar_fixture):
 @pytest.fixture
 def silver_sintetica(conn_teste):
     """Calendário, dimensões, fatos e IPCA sintéticos na silver (banco de teste com silver vazia)."""
-    if conn_teste.execute("SELECT count(*) FROM silver.dim_municipio").fetchone()[0]:
-        pytest.skip("silver.dim_municipio do banco de teste não está vazia")
-    conn_teste.execute(ARQUIVO_CALENDARIO.read_text(encoding="utf-8"))
-    with conn_teste.cursor() as cur:
-        cur.executemany("INSERT INTO silver.dim_regiao VALUES (%s, %s, %s)", REGIOES_SINTETICAS)
-        cur.executemany("INSERT INTO silver.dim_uf VALUES (%s, %s, %s, %s)", UFS_SINTETICAS)
-        cur.executemany("INSERT INTO silver.dim_municipio (municipio_id, nome, uf_id) VALUES (%s, %s, %s)", MUNICIPIOS)
-    gravar_fatos(conn_teste, FATOS)
-    gravar_ipca_silver(conn_teste, IPCA)
-    return conn_teste
+    return carregar_silver_sintetica(conn_teste)
 
 
 @pytest.fixture
