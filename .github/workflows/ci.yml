@@ -1,0 +1,66 @@
+name: CI
+
+# Lint e testes em todo pull request para a main e em todo push na main (issue #135, spec §9.4).
+# Sem secret nenhum: o banco é um Postgres descartável do próprio job, nunca o de produção.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um push novo no mesmo PR cancela a rodada anterior, que já não vale.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine  # o mesmo do compose.yaml
+        env:
+          POSTGRES_DB: radar_teste
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust  # só o job enxerga a porta, e o banco não guarda nada que importe
+          TZ: UTC
+          PGTZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd "pg_isready -U postgres -d radar_teste"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      TEST_DB_URL: postgresql://postgres@127.0.0.1:5432/radar_teste
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-pipeline.txt
+
+      - name: Instalar dependências
+        # Tudo: pipeline, app, testes e o ruff na versão do ruff.toml (spec §9.1).
+        run: pip install -r requirements.txt
+
+      - name: Lint
+        run: python -m ruff check src tests
+
+      - name: Conferir o banco de teste
+        # Sem banco, os testes de integração viram skip e o pytest sai verde: aqui o job falha antes.
+        run: python -c "import os, psycopg; psycopg.connect(os.environ['TEST_DB_URL'], connect_timeout=10).close()"
+
+      - name: Testes
+        run: python -m pytest -rs

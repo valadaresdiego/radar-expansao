@@ -113,6 +113,7 @@ flowchart LR
 - `bcb.yml`: dias úteis, às 9h de Brasília. Busca só as datas novas do SGS e reconstrói a gold.
 - `ibge.yml`: segundas-feiras, às 10h de Brasília. Compara os períodos de cada tabela do IBGE com o último salvo e busca só o que é novo; também coleta a malha das UFs que ainda não têm.
 - `avisos.yml`: abre uma issue quando um dos dois falha, ou quando a `main` passa 45 dias sem commit (com 60, o GitHub desativa a agenda).
+- `ci.yml`: lint (`ruff`) e testes (`pytest`, com um Postgres descartável) em todo pull request e push na `main`, sem nenhum secret.
 
 O segundo workflow espera o primeiro terminar. Uma falha numa partição não derruba as outras, e a gold anterior é preservada se uma checagem bloqueante reprovar.
 
@@ -186,7 +187,7 @@ docker compose down                # apaga o banco de teste
 
 ```
 radar-expansao/
-├── .github/workflows/     # bcb.yml e ibge.yml (cron), avisos.yml
+├── .github/workflows/     # bcb.yml e ibge.yml (cron), avisos.yml, ci.yml (lint e testes)
 ├── src/
 │   ├── pipeline.py        # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
 │   ├── config.py, db.py   # leitura do .env e conexão
