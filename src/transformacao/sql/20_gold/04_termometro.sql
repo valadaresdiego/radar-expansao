@@ -10,6 +10,8 @@
 --    A coluna variacao guarda o valor exato (sem arredondar). O texto da regra exibe a variação
 --    TRUNCADA (em direção a zero) em 2 casas, para que o número mostrado nunca atinja um limite
 --    que o sinal não atingiu (ex.: -4,996% aparece como 4,99% e é neutro).
+--    Teto do IPCA (issue #61): com a inflação acima de teto_favoravel, a queda vale neutro, nunca
+--    favorável. O teto não muda o desfavorável; o limite é inclusivo (no teto ainda é favorável).
 -- 3. Sem dado (indicador sem valor, ou sem valor na data base): a linha existe, sinal = NULL e a
 --    regra explica; não conta como favorável nem desfavorável. Sempre 3 linhas em termometro_sinal.
 -- 4. Veredito: >= 2 favoráveis e 0 desfavoráveis -> Expandir agora; >= 2 desfavoráveis -> Esperar;
@@ -25,13 +27,15 @@ WITH parametros AS (
 ),
 -- Limiares: único lugar a mexer na calibração (spec.md §5.6, §14). Calibrados com o histórico desde
 -- 2019 (issue #23, src/transformacao/analise/calibracao_termometro.sql): IPCA passou de ±0,10 para ±0,25.
+-- teto_favoravel (NULL = sem teto): nível, em %, acima do qual o sinal não pode ser favorável. No IPCA é
+-- o teto da meta de inflação (3% + 1,5 p.p.); se o CMN mudar a meta, ajuste aqui.
 -- indicador = nome do sinal; indicador_fonte = nome em silver.dim_indicador;
 -- comparacao: 'dif' (p.p.) ou 'pct' (%); meses = intervalo da base.
-limiares (indicador, indicador_fonte, comparacao, meses, unidade, limite_favoravel, limite_desfavoravel) AS (
+limiares (indicador, indicador_fonte, comparacao, meses, unidade, limite_favoravel, limite_desfavoravel, teto_favoravel) AS (
     VALUES
-        ('selic',    'selic_meta', 'dif', 12, 'p.p.', -0.50::numeric,  0.50::numeric),
-        ('ipca_12m', 'ipca_12m',   'dif',  3, 'p.p.', -0.25::numeric,  0.25::numeric),
-        ('dolar',    'dolar',      'pct', 12, '%',    -5::numeric,    10::numeric)
+        ('selic',    'selic_meta', 'dif', 12, 'p.p.', -0.50::numeric,  0.50::numeric, NULL::numeric),
+        ('ipca_12m', 'ipca_12m',   'dif',  3, 'p.p.', -0.25::numeric,  0.25::numeric, 4.50::numeric),
+        ('dolar',    'dolar',      'pct', 12, '%',    -5::numeric,    10::numeric,    NULL::numeric)
 ),
 atual AS (
     SELECT l.indicador,
@@ -71,8 +75,9 @@ classificado AS (
     SELECT c.*,
            CASE
                WHEN c.variacao IS NULL                       THEN NULL
-               WHEN c.variacao <= c.limite_favoravel         THEN 'favoravel'
                WHEN c.variacao >= c.limite_desfavoravel      THEN 'desfavoravel'
+               WHEN c.valor_atual > c.teto_favoravel         THEN 'neutro'
+               WHEN c.variacao <= c.limite_favoravel         THEN 'favoravel'
                ELSE 'neutro'
            END AS sinal
     FROM calculo AS c
@@ -82,6 +87,7 @@ textos AS (
            -- número no padrão pt-BR: trim_scale tira zeros à direita; vírgula decimal
            replace(trim_scale(abs(c.limite_favoravel))::text, '.', ',')    AS lim_fav_txt,
            replace(trim_scale(abs(c.limite_desfavoravel))::text, '.', ',') AS lim_desf_txt,
+           coalesce(' e estiver em até ' || replace(trim_scale(c.teto_favoravel)::text, '.', ',') || '%', '') AS teto_txt,
            replace(to_char(trunc(abs(c.variacao), 2), 'FM999999990.00'), '.', ',') AS var_txt,
            CASE c.unidade WHEN '%' THEN '%' ELSE ' ' || c.unidade END      AS un_txt
     FROM classificado AS c
@@ -106,7 +112,7 @@ final AS (
                         ELSE 'Ficou estável (0,00' || t.un_txt || ')'
                    END
                    || ' em ' || t.meses || ' meses'
-                   || ' (favorável se cair ≥ ' || t.lim_fav_txt || t.un_txt
+                   || ' (favorável se cair ≥ ' || t.lim_fav_txt || t.un_txt || t.teto_txt
                    || '; desfavorável se subir ≥ ' || t.lim_desf_txt || t.un_txt || ')'
            END AS regra
     FROM textos AS t
