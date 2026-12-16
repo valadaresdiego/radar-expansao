@@ -1,14 +1,10 @@
-# Dashboard
+# Pipeline: coleta, banco e configuração (o app também usa psycopg e python-dotenv)
+-r requirements-pipeline.txt
+
+# Dashboard: o Streamlit Community Cloud instala este arquivo (spec §9.5)
 streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
 pandas
 plotly
-
-# Coleta e banco
-requests
-psycopg[binary]>=3.1
-
-# Configuração
-python-dotenv
 
 # Testes
 pytest

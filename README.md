@@ -143,7 +143,7 @@ Requisitos: Python 3.12+, um projeto no Supabase (o plano gratuito basta) e Dock
 # 1. Ambiente
 python -m venv .venv
 .venv\Scripts\activate             # Windows (Linux/macOS: source .venv/bin/activate)
-pip install -r requirements.txt
+pip install -r requirements.txt    # pipeline, app e testes (só o pipeline: requirements-pipeline.txt)
 
 # 2. Configuração
 cp .env.example .env               # preencher SUPABASE_DB_URL (pooler do Supabase, modo session)
@@ -162,7 +162,7 @@ As variáveis de ambiente estão em [`.env.example`](.env.example) e no `spec.md
 
 **Deploy:**
 - O app publicado roda no Streamlit Community Cloud, com o arquivo `src/app/main.py`, Python 3.12 e só o secret `SUPABASE_DB_URL_APP` (role `radar_app`).
-- Os workflows usam os secrets `SUPABASE_DB_URL` e `GROQ_API_KEY` do GitHub.
+- Os workflows usam os secrets `SUPABASE_DB_URL` e `GROQ_API_KEY` do GitHub e instalam só o `requirements-pipeline.txt`; o app instala o `requirements.txt`, que inclui esse arquivo.
 - Depois de um merge que mexe no app, confira o link público: o Streamlit Cloud pode manter um módulo antigo em memória. Se uma página quebrar com `AttributeError`, recrie o app (`spec.md` §9.5).
 - Passo a passo no `spec.md` §9.4 e §9.5.
 
