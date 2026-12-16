@@ -112,8 +112,8 @@ def series(payload) -> list[dict]:
     return [s for v in payload for r in v["resultados"] for s in r["series"]]
 
 
-def gravar_localidades_de(conn, *payloads, excluir=()) -> None:
-    """Grava na bronze uma resposta ``view=nivelado`` com os municípios das ``series`` dos payloads."""
+def montar_localidades_de(*payloads, excluir=()) -> list[dict]:
+    """Resposta ``view=nivelado`` da Localidades com os municípios das ``series`` dos payloads."""
     municipios = {}
     for payload in payloads:
         for s in series(payload):
@@ -133,7 +133,12 @@ def gravar_localidades_de(conn, *payloads, excluir=()) -> None:
                 "regiao-sigla": regiao_sigla,
                 "regiao-nome": regiao_nome,
             }
-    payload = list(municipios.values())
+    return list(municipios.values())
+
+
+def gravar_localidades_de(conn, *payloads, excluir=()) -> None:
+    """Grava na bronze a resposta de ``montar_localidades_de``, como o coletor grava."""
+    payload = montar_localidades_de(*payloads, excluir=excluir)
     conn.execute(
         ibge.SQL_INSERIR_LOCALIDADES,
         (

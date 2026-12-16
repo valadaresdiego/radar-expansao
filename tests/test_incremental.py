@@ -1,15 +1,21 @@
 """Testes da carga incremental por watermark (issue #33, spec.md §7).
 
-Sem rede: ``responses`` + fixtures reais. O watermark vem da silver, que cada teste semeia
-dentro da transação desfeita no fim (``conn_teste``). Requisição sem mock vira
+Sem rede: ``responses`` + fixtures reais. O watermark vem da silver, que a maioria dos testes semeia
+dentro da transação desfeita no fim (``conn_teste``). Os testes de ponta a ponta (issue #62) rodam
+duas execuções seguidas com a ``10_silver/`` de verdade, sem semear nada. Requisição sem mock vira
 ``ConnectionError``: é assim que os testes provam que uma chamada NÃO aconteceu.
 """
 
+import copy
 import json
-from datetime import date
+import re
+import shutil
+from datetime import date, datetime
+from urllib.parse import unquote
 
 import pytest
 import requests
+import responses
 from responses import matchers
 
 from src import pipeline
@@ -17,7 +23,8 @@ from psycopg.types.json import Jsonb
 
 from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import criar_sessao
-from tests.apoio import DATA_REFERENCIA
+from src.transformacao import runner
+from tests.apoio import DATA_REFERENCIA, montar_localidades_de
 
 URL_432 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados"
 URL_10813 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.10813/dados"
@@ -35,9 +42,9 @@ def url_enviada(url: str) -> str:
     return requests.Request("GET", url).prepare().url
 
 
-def rodar(conn, fonte, **kwargs):
+def rodar(conn, fonte, data_final_bcb=DATA_REFERENCIA, **kwargs):
     return pipeline.executar(
-        conn, fonte, gatilho="manual", sessao=criar_sessao(0), pausa=0, data_final_bcb=DATA_REFERENCIA, **kwargs
+        conn, fonte, gatilho="manual", sessao=criar_sessao(0), pausa=0, data_final_bcb=data_final_bcb, **kwargs
     )
 
 
@@ -83,19 +90,24 @@ def semear_macro(conn, indicador: str, dia: date) -> None:
     )
 
 
-@pytest.fixture
-def malha_carregada(conn_teste):
-    """Malha já na bronze para as UFs da fixture: a coleta incremental da malha (#38) não faz chamada."""
-    execucao_id = conn_teste.execute(
+def gravar_malha_vazia(conn, ufs) -> None:
+    """Malha já na bronze para ``ufs``: a coleta incremental da malha (#38) não faz chamada."""
+    execucao_id = conn.execute(
         "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('manual', 'ibge', 'full') RETURNING execucao_id"
     ).fetchone()[0]
-    for uf in (12, 14, 16, 53):
-        conn_teste.execute(
+    for uf in ufs:
+        conn.execute(
             malha.SQL_INSERIR_MALHA,
             (execucao_id, malha.montar_endpoint(uf), Jsonb(malha.montar_parametros()), "u", 200,
              Jsonb({"type": "FeatureCollection", "features": []}), f"hash-{uf}", uf,
              malha.QUALIDADE_MALHA, malha.INTRARREGIAO_MALHA),
         )
+
+
+@pytest.fixture
+def malha_carregada(conn_teste):
+    """Malha já na bronze para as UFs da fixture da Localidades."""
+    gravar_malha_vazia(conn_teste, (12, 14, 16, 53))
 
 
 def semear_municipal(conn, indicador: str, ano: int) -> None:
@@ -318,6 +330,111 @@ def test_full_ignora_o_watermark_do_ibge(
 
     assert resultado.status == "sucesso"
     assert conn_teste.execute("SELECT DISTINCT periodos FROM bronze.ibge_agregados").fetchall() == [(todos,)]
+
+
+# --- ponta a ponta: duas execuções com a silver real (issue #62) -------------------
+#
+# Nada é semeado: a primeira execução grava bronze e silver, e a segunda tem de achar o watermark
+# nessa silver. A "API" devolve a fixture real cortada no que foi pedido (períodos ou datas), como a
+# API de verdade faz. Se a silver não fosse atualizada entre as duas, a segunda não teria watermark e
+# pediria tudo de novo: os testes falham.
+
+
+@pytest.fixture
+def so_silver(monkeypatch, tmp_path):
+    """``sql/`` só com a ``10_silver/`` real: bronze → silver de verdade, sem qualidade nem gold."""
+    shutil.copytree(runner.PASTA_SQL / "10_silver", tmp_path / "10_silver")
+    monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
+
+
+def ler_data_bcb(texto: str) -> date:
+    return datetime.strptime(texto, bcb.FORMATO_DATA).date()
+
+
+def responder_bcb(dias: list[dict]):
+    """SGS a partir da fixture real: só os dias entre ``dataInicial`` e ``dataFinal``."""
+
+    def responder(request):
+        inicio, fim = (ler_data_bcb(request.params[p]) for p in ("dataInicial", "dataFinal"))
+        return 200, {}, json.dumps([d for d in dias if inicio <= ler_data_bcb(d["data"]) <= fim])
+
+    return responder
+
+
+def periodos_pedidos(url: str) -> str:
+    """``2025|2026`` de ``.../periodos/2025%7C2026/variaveis/...``."""
+    return unquote(url).split("/periodos/")[1].split("/")[0]
+
+
+def responder_agregado(payload: list[dict]):
+    """Agregados a partir da fixture real: cada série só com os períodos pedidos na URL."""
+
+    def responder(request):
+        pedidos = set(periodos_pedidos(request.url).split("|"))
+        resposta = copy.deepcopy(payload)
+        for variavel in resposta:
+            for resultado in variavel["resultados"]:
+                for serie in resultado["series"]:
+                    serie["serie"] = {p: v for p, v in serie["serie"].items() if p in pedidos}
+        return 200, {}, json.dumps(resposta, ensure_ascii=False)
+
+    return responder
+
+
+def test_ponta_a_ponta_bcb_segunda_execucao_parte_da_silver_da_primeira(
+    conn_teste, mock_http, carregar_fixture, so_silver
+):
+    for url, nome in ((URL_432, "bcb_432"), (URL_10813, "bcb_10813")):
+        mock_http.add_callback(responses.GET, url, callback=responder_bcb(carregar_fixture(nome)), content_type=JSON)
+
+    primeira = rodar(conn_teste, "bcb", data_final_bcb=date(2026, 11, 30))  # silver vazia: desde 2019
+    na_primeira = len(mock_http.calls)
+    assert bcb.ler_watermark(conn_teste, "selic_meta") == date(2026, 11, 30)
+    assert bcb.ler_watermark(conn_teste, "dolar") == date(2026, 11, 30)
+
+    segunda = rodar(conn_teste, "bcb", data_final_bcb=date(2026, 12, 3))
+
+    janelas = [(c.request.params["dataInicial"], c.request.params["dataFinal"]) for c in mock_http.calls[na_primeira:]]
+    assert janelas == [("20/11/2026", "03/12/2026")] * 2  # 30/11 menos 10 dias, uma janela por série
+    assert (primeira.status, segunda.status) == ("sucesso", "sucesso")
+    assert bcb.ler_watermark(conn_teste, "selic_meta") == date(2026, 12, 3)
+    assert bcb.ler_watermark(conn_teste, "dolar") == date(2026, 12, 3)
+
+
+def test_ponta_a_ponta_ibge_segunda_execucao_pede_so_2025_e_2026(
+    conn_teste, mock_http, pasta_fixtures, carregar_fixture, so_silver, so_populacao_estimada
+):
+    pop_mg = carregar_fixture("ibge_6579_mg")  # séries de 2024 a 2026
+    periodos = carregar_fixture("ibge_6579_periodos")
+    assert periodos[-1]["id"] == "2026"
+    ate_2025 = [p for p in periodos if p["id"] != "2026"]
+    gravar_malha_vazia(conn_teste, (31,))
+    mock_http.get(URL_LOCALIDADES, json=montar_localidades_de(pop_mg))
+    mock_http.get(f"{BASE_AGREGADOS}/6579/periodos", json=ate_2025)
+    mock_http.get(f"{BASE_AGREGADOS}/6579/metadados", body=corpo(pasta_fixtures, "ibge_6579_metadados"),
+                  content_type=JSON)
+    mock_http.add_callback(
+        responses.GET,
+        re.compile(re.escape(f"{BASE_AGREGADOS}/6579/periodos/") + r"[^/]+/variaveis/9324\?"),
+        callback=responder_agregado(pop_mg),
+        content_type=JSON,
+    )
+    populacao = ibge.ler_indicador_ibge(conn_teste, "populacao_estimada")
+
+    def pedidos_de_dados(chamadas) -> set[str]:
+        return {periodos_pedidos(c.request.url) for c in chamadas if "/variaveis/" in c.request.url}
+
+    primeira = rodar(conn_teste, "ibge")  # silver vazia: todos os períodos até 2025
+    na_primeira = len(mock_http.calls)
+    assert pedidos_de_dados(mock_http.calls) == {"|".join(p["id"] for p in ate_2025)}
+    assert ibge.ler_watermark(conn_teste, populacao) == "2025"
+
+    mock_http.replace(responses.GET, f"{BASE_AGREGADOS}/6579/periodos", json=periodos)  # sai 2026
+    segunda = rodar(conn_teste, "ibge")
+
+    assert pedidos_de_dados(mock_http.calls[na_primeira:]) == {"2025|2026"}
+    assert (primeira.status, segunda.status) == ("sucesso", "sucesso")
+    assert ibge.ler_watermark(conn_teste, populacao) == "2026"
 
 
 # --- funções puras e leitura do watermark ----------------------------------------
