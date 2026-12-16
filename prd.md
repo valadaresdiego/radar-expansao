@@ -4,8 +4,8 @@
 |---|---|
 | Produto | Radar de Expansão — Bússola Pública |
 | Cliente piloto | Rede de academias de porte médio, em expansão para o interior |
-| Status | Rascunho v1 |
-| Última atualização | 2026-12-03 |
+| Status | v1 |
+| Última atualização | 2026-12-16 |
 | Documentos relacionados | `spec.md` (especificação técnica), `Contexto.md` (descrição do desafio) |
 
 ## 1. Resumo
