@@ -23,7 +23,9 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17-alpine  # o mesmo do compose.yaml
+        # A mesma imagem oficial do compose.yaml, pelo espelho público da AWS:
+        # o pull anônimo do Docker Hub responde 429 nos runners compartilhados.
+        image: public.ecr.aws/docker/library/postgres:17-alpine
         env:
           POSTGRES_DB: radar_teste
           POSTGRES_USER: postgres
