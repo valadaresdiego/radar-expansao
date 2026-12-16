@@ -1,9 +1,10 @@
-"""Checagens NÃO bloqueantes da gold (issue #55, spec.md §11): gold_02_alertas.sql.
+"""Checagens NÃO bloqueantes da gold (issues #55 e #94, spec.md §11): gold_02_alertas.sql.
 
 Rodam contra TEST_DB_URL (nunca produção), numa transação desfeita no fim. A gold é montada sobre a
-silver sintética (MG e MT) mais três séries macro sintéticas, com ``radar.data_referencia`` =
-``DATA_REFERENCIA`` (nenhum teste lê o relógio). Depois de montada, ``dados_suficientes`` é forçado a
-verdadeiro para o caminho feliz; cada teste de falha estraga uma coisa só e confere o ``detalhe``.
+silver sintética (MG e MT) mais três séries macro sintéticas e a malha de todos os municípios menos
+5101837 (criado depois da malha, como na API), com ``radar.data_referencia`` = ``DATA_REFERENCIA``
+(nenhum teste lê o relógio). Depois de montada, ``dados_suficientes`` é forçado a verdadeiro para o
+caminho feliz; cada teste de falha estraga uma coisa só e confere o ``detalhe``.
 """
 
 import re
@@ -14,7 +15,18 @@ import pytest
 
 from src import pipeline
 from src.transformacao import runner
-from tests.apoio import DATA_REFERENCIA, carregar_silver_sintetica, nova_execucao
+from tests.apoio import (
+    A,
+    B,
+    C,
+    DATA_REFERENCIA,
+    E,
+    MUNICIPIOS,
+    SEM_DADOS,
+    carregar_silver_sintetica,
+    gravar_fatos,
+    nova_execucao,
+)
 
 pytestmark = pytest.mark.integracao
 
@@ -24,6 +36,7 @@ ALERTAS = [
     "contexto_macro_sem_lacuna",
     "indicadores_cobertura_dados",
     "indicadores_linhas_igual_dim",
+    "malha_cobre_municipios",
     "termometro_datas_proximas",
     "termometro_sinal_coerente",
 ]
@@ -46,6 +59,16 @@ def gravar_macro(conn, macro=MACRO) -> None:
             )
 
 
+def gravar_malha_silver(conn, municipios) -> None:
+    """Um quadrado qualquer por município em silver.dim_malha_municipio (a gold copia de lá)."""
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO silver.dim_malha_municipio (municipio_id, geometria)"
+            " VALUES (%s, '{\"type\": \"Polygon\", \"coordinates\": [[[0, 0], [1, 0], [1, 1], [0, 0]]]}')",
+            [(m,) for m in municipios],
+        )
+
+
 def reconstruir(conn) -> None:
     runner.executar_pasta(conn, "20_gold", PARAMS)
 
@@ -56,6 +79,8 @@ def rodar(conn, params=PARAMS) -> dict:
 
 def montar_gold_saudavel(conn):
     gravar_macro(conn)
+    # Como na API: 5101837 (sem valor até 2022, ano do Censo) não tem polígono; os outros têm.
+    gravar_malha_silver(conn, [m for m, _, _ in MUNICIPIOS if m != SEM_DADOS])
     reconstruir(conn)
     # A silver sintética tem municípios sem dados de propósito (outros testes); aqui todos são suficientes.
     conn.execute("UPDATE gold.indicadores_municipio SET dados_suficientes = true, motivo_exclusao = NULL")
@@ -98,6 +123,10 @@ def test_caminho_feliz_uma_linha_por_checagem_e_todas_passam(gold_saudavel):
     assert all(len(r.detalhe) <= 500 for r in resultados.values())
     assert resultados["indicadores_cobertura_dados"].detalhe == "5 de 5 municípios com dados_suficientes (100,00%; mínimo 99,9%)"
     assert resultados["termometro_datas_proximas"].detalhe.startswith("diferença de 62 dia(s) entre 2026-10-01 e 2026-12-02")
+    assert resultados["malha_cobre_municipios"].detalhe == (
+        "4 de 5 municípios com malha; 1 ausência(s) tolerada(s) por município sem valor até o último ano"
+        " de algum agregado municipal: 5101837"
+    )
 
 
 def test_checagens_nao_gravam_nada(gold_saudavel):
@@ -165,6 +194,91 @@ def test_indicadores_vazia_reprova_as_duas(gold_saudavel):
 
     assert falhas["indicadores_cobertura_dados"] == "gold.indicadores_municipio vazia"
     assert "indicadores_linhas_igual_dim" in falhas
+
+
+# --- malha_municipio (issue #94) ---------------------------------------------------------------
+
+
+def test_uf_inteira_sem_malha_reprova_e_lista_os_codigos_da_uf(gold_saudavel):
+    gold_saudavel.execute("DELETE FROM gold.malha_municipio WHERE uf_sigla = 'MG'")
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == f"1 de 5 municípios com malha; 1 UF(s) divergente(s): MG faltam 3 ({A}, {B}, {C}); 1 ausência(s) tolerada(s)"
+
+
+def test_municipio_antigo_sem_malha_reprova_e_o_recente_continua_tolerado(gold_saudavel):
+    gold_saudavel.execute("DELETE FROM gold.malha_municipio WHERE municipio_id = %s", (E,))
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == f"3 de 5 municípios com malha; 1 UF(s) divergente(s): MT faltam 1 ({E}); 1 ausência(s) tolerada(s)"
+
+
+def test_municipio_com_valor_antigo_nao_e_tolerado(gold_saudavel):
+    """A tolerância vem dos dados (§6.4): com população em 2020, 5101837 já existia e devia ter malha."""
+    gravar_fatos(gold_saudavel, [(SEM_DADOS, 2020, "populacao_estimada", 4000)])
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == f"4 de 5 municípios com malha; 1 UF(s) divergente(s): MT faltam 1 ({SEM_DADOS})"
+
+
+def test_valor_nulo_antigo_nao_conta_como_dado(gold_saudavel):
+    """A 6579 devolve "..." (NULL) para anos em que o município não existia (issue #98)."""
+    gravar_fatos(gold_saudavel, [(SEM_DADOS, 2020, "populacao_estimada", None)])
+
+    assert rodar(gold_saudavel)["malha_cobre_municipios"].passou is True
+
+
+def test_sem_fatos_municipais_nada_e_tolerado(gold_saudavel):
+    gold_saudavel.execute("DELETE FROM silver.fato_indicador_municipal")
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == f"4 de 5 municípios com malha; 1 UF(s) divergente(s): MT faltam 1 ({SEM_DADOS})"
+
+
+def test_malha_com_municipio_fora_do_cadastro_reprova(gold_saudavel):
+    gold_saudavel.execute(
+        "INSERT INTO gold.malha_municipio (municipio_id, nome, uf_sigla, regiao_sigla, geometria)"
+        " VALUES ('3199999', 'Fantasma', 'MG', 'SE', '{}')"
+    )
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == "4 de 5 municípios com malha; 1 UF(s) divergente(s): MG sobram 1 (3199999); 1 ausência(s) tolerada(s)"
+
+
+def test_detalhe_lista_ate_5_codigos_por_uf(gold_saudavel):
+    """Sete municípios de MG com população em 2020 (não são recentes) e sem malha."""
+    novos = [f"31000{n}" for n in range(10, 17)]
+    with gold_saudavel.cursor() as cur:
+        cur.executemany("INSERT INTO silver.dim_municipio (municipio_id, nome, uf_id) VALUES (%s, %s, 31)", [(m, m) for m in novos])
+        cur.executemany(
+            "INSERT INTO gold.indicadores_municipio (municipio_id, nome, uf_sigla, dados_suficientes) VALUES (%s, %s, 'MG', true)",
+            [(m, m) for m in novos],
+        )
+    gravar_fatos(gold_saudavel, [(m, 2020, "populacao_estimada", 1000) for m in novos])
+
+    detalhe = reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"]
+
+    assert detalhe == (
+        "4 de 12 municípios com malha; 1 UF(s) divergente(s): "
+        "MG faltam 7 (3100010, 3100011, 3100012, 3100013, 3100014 (+2)); 1 ausência(s) tolerada(s)"
+    )
+
+
+def test_malha_vazia_reprova(gold_saudavel):
+    gold_saudavel.execute("DELETE FROM gold.malha_municipio")
+
+    assert reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"] == "gold.malha_municipio vazia"
+
+
+def test_indicadores_vazia_reprova_a_malha(gold_saudavel):
+    gold_saudavel.execute("DELETE FROM gold.indicadores_municipio")
+
+    assert reprovadas(rodar(gold_saudavel))["malha_cobre_municipios"] == "gold.indicadores_municipio vazia"
 
 
 # --- contexto_macro ---------------------------------------------------------------------------
