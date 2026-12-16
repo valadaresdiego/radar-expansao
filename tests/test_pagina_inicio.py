@@ -136,8 +136,8 @@ def test_abre_com_veredito_top5_motivo_e_data_sem_clique(app_falso):
     for i in range(1, 6):
         assert f"**Cidade {i}** (MG)" in texto
     assert "Cidade 6" not in texto
-    assert "Destaque: poder de compra (nota 87 de 100)" in texto
-    assert "Destaque: tamanho de mercado (nota 87 de 100)" in texto
+    assert "Destaque: poder de compra (PIB per capita, nota 87 de 100)" in texto
+    assert "Destaque: tamanho de mercado (número de habitantes, nota 87 de 100)" in texto
     assert any(x.value.startswith(":material/schedule: Dados atualizados em") for x in app.caption)  # data dos dados
     assert not app.main.button and not app.tabs and not app.expander  # nada escondido atrás de clique
 

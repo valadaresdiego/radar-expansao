@@ -47,13 +47,14 @@ def descrever_recorte(filtros: componentes.Filtros, regioes: dict[str, str]) -> 
 
 
 def montar_motivo(linha: pd.Series) -> str:
-    """"Destaque: poder de compra (nota 87 de 100)": o critério de maior contribuição da cidade."""
+    """"Destaque: poder de compra (PIB per capita, nota 87 de 100)": o critério de maior contribuição da
+    cidade e o indicador que puxou a nota, em linguagem simples (issue #83)."""
     chave = componentes.identificar_criterio_principal(linha)
     if chave is None:
         return componentes.TRACO
     criterio = componentes.CRITERIOS[chave]
     nota = componentes.formatar_numero(linha.get(criterio.coluna_nota), 0)
-    return f"Destaque: {criterio.nome.lower()} (nota {nota} de 100)"
+    return f"Destaque: {criterio.nome.lower()} ({criterio.indicador_curto}, nota {nota} de 100)"
 
 
 def montar_resumo_sinais(sinais: pd.DataFrame) -> str:
