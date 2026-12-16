@@ -2,7 +2,8 @@ name: Avisos
 
 # Abre uma issue quando algo passaria despercebido na aba Actions (spec §9.4):
 # 1. o Pipeline BCB ou o Pipeline IBGE terminou sem sucesso;
-# 2. a main está há 45 dias sem commit (com 60, o GitHub desativa os workflows agendados).
+# 2. um deles terminou verde, mas com a execução parcial (issue #120);
+# 3. a main está há 45 dias sem commit (com 60, o GitHub desativa os workflows agendados).
 # Aviso repetido vira comentário na issue que ainda está aberta.
 on:
   # Nomes dos workflows (campo "name"), não dos arquivos. Roda sempre a versão deste arquivo na main.
@@ -26,19 +27,22 @@ defaults:
 
 jobs:
   avisar:
-    # Qualquer conclusão diferente de sucesso avisa: failure, timed_out, cancelled, startup_failure.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'success'
+    # Roda em toda conclusão dos pipelines: falha avisa direto; sucesso só se a execução foi parcial.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      # Nome do passo do bcb.yml e do ibge.yml que só roda quando o pipeline termina parcial.
+      PASSO_PARCIAL: Marcar execução parcial
     steps:
       - name: Montar o aviso de falha
-        if: github.event_name == 'workflow_run'
+        # Qualquer conclusão diferente de sucesso avisa: failure, timed_out, cancelled, startup_failure.
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success'
         env:
           NOME: ${{ github.event.workflow_run.name }}
           CONCLUSAO: ${{ github.event.workflow_run.conclusion }}
@@ -54,6 +58,30 @@ jobs:
           - Disparo: \`$EVENTO\`, na branch \`$RAMO\`
 
           Abra o link para ver o passo que falhou. Depois de corrigir, rode de novo em Actions → $NOME → Run workflow e feche esta issue.
+          FIM
+
+      - name: Montar o aviso de execução parcial
+        # parcial sai com código 0 (spec §11): o job fica verde, e só o passo PASSO_PARCIAL denuncia.
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+        env:
+          NOME: ${{ github.event.workflow_run.name }}
+          LINK: ${{ github.event.workflow_run.html_url }}
+          EVENTO: ${{ github.event.workflow_run.event }}
+          RAMO: ${{ github.event.workflow_run.head_branch }}
+          EXECUCAO: ${{ github.event.workflow_run.id }}
+        run: |
+          rodou=$(gh api "repos/{owner}/{repo}/actions/runs/$EXECUCAO/jobs" \
+            --jq '[.jobs[].steps[]? | select(.name == env.PASSO_PARCIAL and .conclusion == "success")] | length')
+          echo "Passo \"$PASSO_PARCIAL\" executado: $rodou vez(es)"
+          if [ "$rodou" = 0 ]; then exit 0; fi
+          echo "TITULO=Execução parcial no $NOME" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/corpo.md" <<FIM
+          O **$NOME** terminou **parcial**. O workflow ficou verde, mas alguma partição ou série falhou na coleta, ou uma checagem bloqueante reprovou e a gold anterior continuou no ar.
+
+          - Execução: $LINK
+          - Disparo: \`$EVENTO\`, na branch \`$RAMO\`
+
+          Na página Status do app, escolha a execução e veja as etapas com \`falha\` e as checagens reprovadas. Uma partição que falhou costuma voltar na execução seguinte: se a próxima terminar com sucesso, feche esta issue.
           FIM
 
       - name: Montar o aviso de inatividade

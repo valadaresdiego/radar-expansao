@@ -884,7 +884,7 @@ Comportamentos:
 ```
 radar-expansao/
 ├── .github/workflows/
-│   ├── avisos.yml              # issue automática de falha ou inatividade (§9.4)
+│   ├── avisos.yml              # issue automática de falha, execução parcial ou inatividade (§9.4)
 │   ├── bcb.yml                 # cron dias úteis
 │   └── ibge.yml                # cron semanal (segunda-feira)
 ├── src/
@@ -961,11 +961,13 @@ docker compose down               # apaga o banco de teste
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
+   - O passo "Rodar o pipeline" tem `id: pipeline`, e o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT` (`pipeline.registrar_status_no_actions`). Com `parcial`, roda o passo **"Marcar execução parcial"**, que deixa uma anotação `::warning` na execução e é o que o `avisos.yml` procura (item 5). O nome é o contrato entre os arquivos: um teste (`test_aviso_de_parcial_casa_com_o_passo_dos_workflows`) confere que os três dizem o mesmo.
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
 5. **Avisos (`avisos.yml`, issue #82).** Abre uma issue atribuída ao dono do repositório. Se a issue do mesmo título ainda está aberta, comenta nela; por isso, feche-a quando resolver. Só considera issues abertas pelo `github-actions[bot]`, porque o repositório é público.
-   - **Falha:** roda no `workflow_run` dos dois pipelines e avisa em qualquer conclusão diferente de `success` (inclusive timeout e cancelamento). Fica fora do `bcb.yml` e do `ibge.yml` para só ele ter `issues: write`, e não faz checkout nem recebe secrets. O `workflow_run` usa a versão do arquivo que está na `main`. Uma execução `parcial` sai com código 0 (§11) e não gera aviso.
+   - **Falha:** roda no `workflow_run` dos dois pipelines e avisa em qualquer conclusão diferente de `success` (inclusive timeout e cancelamento). Fica fora do `bcb.yml` e do `ibge.yml` para só ele ter `issues: write`, e não faz checkout nem recebe secrets. O `workflow_run` usa a versão do arquivo que está na `main`. Uma execução `parcial` sai com código 0 (§11) e cai no item seguinte.
    - **Inatividade:** toda segunda, avisa se o último commit da `main` tem 45 dias ou mais, porque o GitHub desativa workflows agendados de repositório público depois de 60 dias sem atividade. A saída é um commit na `main` ou, se já desativou, `gh workflow enable <arquivo>`. Um keep-alive automático foi descartado: ele fabrica atividade para contornar a regra, e o GitHub desativou o repositório de uma action popular para isso (`gautamkrishnar/keepalive-workflow`).
-   - **Para testar:** inatividade, `gh workflow run avisos.yml -f dias=0`; falha, disparar `bcb.yml` numa branch descartável em que o pipeline termina com `exit 1` antes de tocar no banco.
+   - **Execução parcial (issue #120):** quando a conclusão é `success`, consulta os passos da execução (`GET /actions/runs/{id}/jobs`, por isso `actions: read`) e avisa se o passo "Marcar execução parcial" rodou (`conclusion: success`; sem parcial ele fica `skipped`). Título próprio, `Execução parcial no <workflow>`, separado do de falha. **Toda** `parcial` avisa, inclusive a primeira: é rara (nenhuma entre 08/12 e 16/12/2026), e uma checagem bloqueante reprovada já é séria na primeira vez. Esperar duas seguidas foi descartado porque, no IBGE semanal, atrasaria o aviso em até duas semanas. Uma partição isolada costuma voltar na execução seguinte: aí basta fechar a issue.
+   - **Para testar:** inatividade, `gh workflow run avisos.yml -f dias=0`; falha, disparar `bcb.yml` numa branch descartável em que o pipeline termina com `exit 1` antes de tocar no banco; parcial, o mesmo com um passo "Rodar o pipeline" que só faz `echo "status=parcial" >> "$GITHUB_OUTPUT"`. O `avisos.yml` que roda é sempre o da `main`.
 
 ### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
 1. Em https://share.streamlit.io, criar o app apontando para o repositório no GitHub, branch `main`, arquivo principal `src/app/main.py`, Python 3.12. As dependências saem do `requirements.txt` da raiz, que inclui o `requirements-pipeline.txt` com `-r` (§9.1).
@@ -997,6 +999,7 @@ Todas vão para o `.env.example` (regra do `AGENTS.md`). Nenhum segredo no códi
 | `GROQ_PAUSA_SEGUNDOS` | não | `20` | Pausa entre chamadas ao Groq, para respeitar o limite de tokens por minuto do plano gratuito (conta em §11.1). `0` desliga |
 | `GROQ_TETO_SEGUNDOS` | não | `600` | Teto de tempo total do passo de resumo. Ao atingir, para e deixa os recortes restantes para a próxima execução. Deve caber no `timeout-minutes` dos workflows (§9.4) |
 | `GITHUB_EVENT_NAME` | não (definida pelo GitHub Actions) | — | `schedule` → `ops.execucao.gatilho = 'agenda'`; qualquer outro valor ou ausente → `manual` |
+| `GITHUB_OUTPUT` | não (definida pelo GitHub Actions) | — | Arquivo de saídas do passo: o pipeline grava `status=<sucesso\|parcial>` para o passo "Marcar execução parcial" (§9.4). Ausente → não grava nada |
 | `TEST_DB_URL` | só testes | — | Banco descartável para testes de SQL. Local: `postgresql://postgres@127.0.0.1:5433/radar_teste`, o Postgres 17 do `compose.yaml` (sem senha, só em `127.0.0.1`, dados em `tmpfs`). Nunca o banco de produção |
 
 `src/config.py` é o único lugar que lê essas variáveis. Ordem: variável de ambiente (o `.env` é carregado nela sem sobrescrever) → `st.secrets` (só quando o Streamlit já está carregado, ou seja, dentro do app) → padrão. Valor vazio conta como ausente. As opcionais viram constantes na importação; as obrigatórias são lidas só quando acessadas, porque cada ambiente tem só as suas, e a ausência gera `ErroConfiguracao` com o nome da variável, nunca com o valor. Logs de conexão mostram só `host:porta/banco`.
@@ -1014,7 +1017,7 @@ Cada execução cria um registro em `ops.execucao` e um por tabela em `ops.execu
 | Status final | Quando | Código de saída |
 |---|---|---|
 | `sucesso` | nenhuma falha de coleta e nenhuma checagem bloqueante falhou | 0 |
-| `parcial` | alguma partição ou série falhou na coleta, ou alguma checagem bloqueante falhou | 0 (aviso no log) |
+| `parcial` | alguma partição ou série falhou na coleta, ou alguma checagem bloqueante falhou | 0 (aviso no log; no Actions, anotação e issue pelo `avisos.yml`, §9.4) |
 | `falha` | exceção não tratada: grava `erro` (`<Tipo>: <mensagem>`, até 1.000 caracteres) e relança. Se a conexão caiu, tenta gravar numa conexão nova | 1 (o Actions fica vermelho) |
 
 **Execução travada (issue #84).** Se o processo morre no meio (timeout do Actions, queda de conexão), ninguém grava o fim e a linha fica `rodando`. Passados 60 minutos (`db.MINUTOS_EXECUCAO_TRAVADA`, acima do maior `timeout-minutes` dos workflows, 40), ela é tratada como travada:

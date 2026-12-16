@@ -50,7 +50,14 @@ jobs:
         run: pip install -r requirements-pipeline.txt
 
       - name: Rodar o pipeline
+        id: pipeline
         run: |
           args=(--fonte "$FONTE")
           if [ "$FULL" = "true" ]; then args+=(--full); fi
           python -m src.pipeline "${args[@]}"
+
+      # parcial sai com código 0 e o job fica verde. Este passo deixa um aviso na execução, e o
+      # avisos.yml procura este nome para abrir a issue (issue #120, spec §9.4): renomeie nos dois.
+      - name: Marcar execução parcial
+        if: steps.pipeline.outputs.status == 'parcial'
+        run: echo "::warning title=Execução parcial::O pipeline terminou parcial (coleta com falha ou checagem bloqueante reprovada). Veja a página Status do app."

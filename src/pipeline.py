@@ -13,7 +13,8 @@ fecha o registro com o status:
   falhou (bloqueante da silver pula a gold, para ela não ser montada sobre dado ruim;
   bloqueante da gold faz ROLLBACK e a gold anterior fica no ar);
 - ``falha``: exceção não tratada. Grava ``erro`` e o processo sai com código 1, para o
-  GitHub Actions ficar vermelho. ``sucesso`` e ``parcial`` saem com 0.
+  GitHub Actions ficar vermelho. ``sucesso`` e ``parcial`` saem com 0; no Actions, o status vai
+  para ``$GITHUB_OUTPUT``, e uma ``parcial`` abre uma issue pelo ``avisos.yml`` (issue #120).
 
 Processo que morre no meio deixa a execução em ``rodando``: a execução seguinte a fecha como ``falha``
 (``db.encerrar_execucoes_travadas``).
@@ -83,6 +84,20 @@ class Resultado:
 def determinar_gatilho() -> str:
     """``agenda`` quando o GitHub Actions disparou pelo cron; senão ``manual``."""
     return "agenda" if config.ler_variavel("GITHUB_EVENT_NAME") == EVENTO_AGENDADO else "manual"
+
+
+def registrar_status_no_actions(status: str) -> None:
+    """Entrega o status ao GitHub Actions: ``status=<status>`` em ``$GITHUB_OUTPUT``.
+
+    ``parcial`` sai com código 0 e o workflow fica verde. Com esta saída, o passo "Marcar execução
+    parcial" do ``bcb.yml`` e do ``ibge.yml`` roda, e o ``avisos.yml`` abre a issue (issue #120,
+    spec.md §9.4). Fora do Actions a variável não existe e nada é gravado.
+    """
+    caminho = config.ler_variavel("GITHUB_OUTPUT")
+    if caminho is None:
+        return
+    with open(caminho, "a", encoding="utf-8") as saida:
+        saida.write(f"status={status}\n")
 
 
 def listar_indicadores(conn: psycopg.Connection, fonte: str) -> list[str]:
@@ -443,6 +458,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         log.exception("Pipeline interrompido")
         return 1
+    registrar_status_no_actions(resultado.status)
     if resultado.status == "parcial":
         log.warning("Execução %s terminou como parcial: veja ops.execucao_etapa", resultado.execucao_id)
     return 0

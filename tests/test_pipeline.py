@@ -102,12 +102,58 @@ def test_parser_rejeita_fonte_ausente_ou_invalida(argv):
     assert saida.value.code == 2
 
 
-def test_main_com_banco_fora_sai_com_1(monkeypatch):
+def test_main_com_banco_fora_sai_com_1(monkeypatch, tmp_path):
     def conectar_falha(**_):
         raise psycopg.OperationalError("connection refused (simulado)")
 
+    saida = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(saida))
     monkeypatch.setattr(db, "conectar", conectar_falha)
     assert pipeline.main(["--fonte", "bcb"]) == 1
+    assert not saida.exists()  # falha já deixa o Actions vermelho; não há status a entregar
+
+
+# --- aviso de execução parcial (issue #120, spec.md §9.4) ------------------------
+
+PASSO_PARCIAL = "Marcar execução parcial"
+
+
+def test_status_vai_para_a_saida_do_actions(monkeypatch, tmp_path):
+    saida = tmp_path / "github_output"
+    saida.write_text("outra=1\n", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(saida))
+    pipeline.registrar_status_no_actions("parcial")
+    assert saida.read_text(encoding="utf-8") == "outra=1\nstatus=parcial\n"
+
+
+def test_status_fora_do_actions_nao_grava_nada(monkeypatch, tmp_path):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.chdir(tmp_path)
+    pipeline.registrar_status_no_actions("sucesso")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("status", ["sucesso", "parcial"])
+def test_main_entrega_o_status_ao_actions_e_sai_com_0(monkeypatch, tmp_path, status):
+    saida = tmp_path / "github_output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(saida))
+    monkeypatch.setattr(db, "conectar", lambda **_: contextlib.nullcontext(None))
+    monkeypatch.setattr(pipeline, "executar", lambda *a, **k: pipeline.Resultado("id-simulado", status))
+    assert pipeline.main(["--fonte", "bcb"]) == 0
+    assert saida.read_text(encoding="utf-8") == f"status={status}\n"
+
+
+def test_aviso_de_parcial_casa_com_o_passo_dos_workflows(pasta_fixtures):
+    """O avisos.yml acha a parcial pelo nome do passo: renomear de um lado só cala o aviso."""
+    pasta = pasta_fixtures.parents[1] / ".github" / "workflows"
+    for nome in ("bcb.yml", "ibge.yml"):
+        texto = (pasta / nome).read_text(encoding="utf-8")
+        assert "        id: pipeline\n" in texto, nome
+        assert (
+            f"      - name: {PASSO_PARCIAL}\n"
+            "        if: steps.pipeline.outputs.status == 'parcial'\n"
+        ) in texto, nome
+    assert f"PASSO_PARCIAL: {PASSO_PARCIAL}\n" in (pasta / "avisos.yml").read_text(encoding="utf-8")
 
 
 # --- helpers de ops em db.py ---------------------------------------------------
