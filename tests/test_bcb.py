@@ -2,6 +2,7 @@
 
 import json
 from datetime import date
+from itertools import pairwise
 
 import pytest
 from responses import matchers
@@ -63,7 +64,7 @@ def test_janela_de_exatamente_5_anos_e_um_dia_vira_duas():
 def test_janelas_contiguas_sem_buraco_e_no_maximo_5_anos():
     janelas = bcb.gerar_janelas(date(2000, 3, 15), date(2026, 12, 3))
     assert janelas[0][0] == date(2000, 3, 15) and janelas[-1][1] == date(2026, 12, 3)
-    for (_, fim), (inicio, _) in zip(janelas, janelas[1:]):
+    for (_, fim), (inicio, _) in pairwise(janelas):
         assert (inicio - fim).days == 1
     for inicio, fim in janelas:
         assert inicio <= fim
@@ -140,12 +141,7 @@ def test_reexecucao_com_mesma_resposta_nao_cria_linha(conn_teste, mock_http, pas
 
 
 def test_padroes_usam_data_inicio_carga_e_hoje(conn_teste, mock_http, pasta_fixtures, monkeypatch):
-    class DataFalsa(date):
-        @classmethod
-        def today(cls):
-            return cls(2026, 12, 3)
-
-    monkeypatch.setattr(bcb, "date", DataFalsa)
+    monkeypatch.setattr(bcb, "hoje_utc", lambda: date(2026, 12, 3))
     corpo = _corpo(pasta_fixtures, 432)
     _mock(mock_http, URL_432, corpo, "01/01/2019", "31/12/2023")
     _mock(mock_http, URL_432, corpo + b" ", "01/01/2024", "03/12/2026")
