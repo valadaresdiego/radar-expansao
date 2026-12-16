@@ -954,7 +954,7 @@ docker compose down               # apaga o banco de teste
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `GROQ_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
 3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências (Python 3.12, cache de pip) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
-   - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v4.4.0`). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
+   - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v7.0.1`), em versões que rodam no Node 24 (issue #121). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
