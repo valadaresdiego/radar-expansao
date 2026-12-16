@@ -104,9 +104,8 @@ def test_executa_fn_ranking_com_pesos(conn_teste):
     ],
 )
 def test_nao_escreve_nem_cria_nada(conn_teste, comando):
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        with como_radar_app(conn_teste):
-            conn_teste.execute(comando)
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), como_radar_app(conn_teste):
+        conn_teste.execute(comando)
 
 
 def test_tabela_nova_na_gold_ja_nasce_legivel(conn_teste):

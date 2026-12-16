@@ -16,13 +16,13 @@ import pytest
 from src import pipeline
 from src.transformacao import runner
 from tests.apoio import (
+    DATA_REFERENCIA,
+    MUNICIPIOS,
+    SEM_DADOS,
     A,
     B,
     C,
-    DATA_REFERENCIA,
     E,
-    MUNICIPIOS,
-    SEM_DADOS,
     carregar_silver_sintetica,
     gravar_fatos,
     nova_execucao,
@@ -141,7 +141,8 @@ def test_sem_parametro_o_mes_corrente_e_o_do_relogio(gold_saudavel):
     """Sem ``data_referencia`` o SQL cai em ``current_date``: com a gold até dez/2026 só passa em dez/2026."""
     resultado = rodar(gold_saudavel, {"data_referencia": ""})["contexto_macro_mes_corrente"]
 
-    assert resultado.detalhe.startswith(f"mês corrente {date.today().replace(day=1)};")
+    mes_do_banco = gold_saudavel.execute("SELECT date_trunc('month', current_date)::date").fetchone()[0]
+    assert resultado.detalhe.startswith(f"mês corrente {mes_do_banco};")
 
 
 def test_sql_nao_usa_current_date_sem_parametro():

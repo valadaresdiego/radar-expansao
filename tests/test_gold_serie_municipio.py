@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from src.transformacao import runner
-from tests.apoio import A, B, C, E, SEM_DADOS, carregar_silver_sintetica, gravar_fatos, nova_execucao
+from tests.apoio import SEM_DADOS, A, B, C, E, carregar_silver_sintetica, gravar_fatos, nova_execucao
 
 pytestmark = pytest.mark.integracao
 

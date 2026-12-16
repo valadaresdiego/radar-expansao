@@ -90,7 +90,7 @@ def gold(silver_sintetica, pilha_de_cenarios):
 # --- estrutura ---------------------------------------------------------------------------------
 
 def test_arquivo_e_o_primeiro_da_gold():
-    assert [p.name for p in runner.listar_arquivos(PASTA_GOLD)][0] == "01_indicadores_municipio.sql"
+    assert runner.listar_arquivos(PASTA_GOLD)[0].name == "01_indicadores_municipio.sql"
 
 
 def test_uma_linha_por_municipio_inclusive_sem_dados(gold):
@@ -109,7 +109,7 @@ def test_reexecucao_reconstroi_sem_duplicar(gold):
     antes = gold.execute("SELECT * FROM gold.indicadores_municipio ORDER BY 1").fetchall()
     executar_gold(gold)
     depois = gold.execute("SELECT * FROM gold.indicadores_municipio ORDER BY 1").fetchall()
-    sem_instante = lambda linhas: [l[:-1] for l in linhas]  # noqa: E731 (atualizado_em é a última)
+    sem_instante = lambda linhas: [l[:-1] for l in linhas]
     assert sem_instante(depois) == sem_instante(antes)
 
 

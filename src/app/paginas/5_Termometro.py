@@ -5,6 +5,7 @@ Responde E1–E3 e C3 (PRD §8, R6, R7; spec.md §5.6, §5.7, §8). Lê só a go
 """
 
 import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 import plotly.graph_objects as go
 import psycopg
 import streamlit as st

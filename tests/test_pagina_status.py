@@ -4,7 +4,7 @@
 """
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -35,7 +35,7 @@ def limpar_cache():
 
 
 def execucao(id_, dias, status, escopo="todas", erro=None):
-    inicio = datetime.now(timezone.utc) - timedelta(days=dias)
+    inicio = datetime.now(UTC) - timedelta(days=dias)
     return {
         "execucao_id": id_,
         "iniciado_em": inicio,
@@ -94,7 +94,7 @@ CHECAGENS = {
 @pytest.fixture
 def estado(monkeypatch):
     est = {"execucoes": list(EXECUCOES), "banco_bytes": 120 * MB, "frescor_status": "parcial"}
-    agora = datetime.now(timezone.utc)
+    agora = datetime.now(UTC)
 
     def executar(sql, params=None):
         if sql == dados.SQL_FAIXA_PADRAO:

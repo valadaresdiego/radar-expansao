@@ -16,11 +16,10 @@ from urllib.parse import unquote
 import pytest
 import requests
 import responses
+from psycopg.types.json import Jsonb
 from responses import matchers
 
 from src import pipeline
-from psycopg.types.json import Jsonb
-
 from src.ingestao import bcb, ibge, malha
 from src.ingestao.http import criar_sessao
 from src.transformacao import runner

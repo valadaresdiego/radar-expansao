@@ -1,7 +1,7 @@
 """Página Municípios (issue #28) renderizada com ``AppTest`` e dados falsos, sem rede nem banco."""
 
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -97,7 +97,7 @@ def limpar_cache():
 
 @pytest.fixture
 def app_falso(monkeypatch):
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     chamadas = {"indicadores": []}
 
     def executar(sql, params=None):

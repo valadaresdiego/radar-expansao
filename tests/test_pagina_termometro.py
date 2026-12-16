@@ -3,7 +3,7 @@
 Sem banco: ``AppTest`` com ``dados.executar_consulta`` trocada por dados falsos.
 """
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -32,8 +32,8 @@ SINAIS = pd.DataFrame(
         ("selic", date(2026, 12, 3), 14.25, date(2025, 12, 3), 15.0, -0.75, "p.p.", "favoravel",
          "Caiu 0,75 p.p. em 12 meses (favorável se cair ≥ 0,5 p.p.; desfavorável se subir ≥ 0,5 p.p.)"),
         ("ipca_12m", date(2026, 11, 1), 4.1, date(2026, 8, 1), 4.0, 0.1, "p.p.", "neutro",
-         "Subiu 0,10 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p. e estiver em até 4,5%; "
-         "desfavorável se subir ≥ 0,25 p.p.)"),
+         ("Subiu 0,10 p.p. em 3 meses (favorável se cair ≥ 0,25 p.p. e estiver em até 4,5%; "
+          "desfavorável se subir ≥ 0,25 p.p.)")),
         ("dolar", date(2026, 12, 3), 5.5, date(2025, 12, 3), 5.0, 10.0, "%", "desfavoravel",
          "Subiu 10,00% em 12 meses (favorável se cair ≥ 5%; desfavorável se subir ≥ 10%)"),
     ],
@@ -41,7 +41,7 @@ SINAIS = pd.DataFrame(
              "unidade_variacao", "sinal", "regra"],
 )
 VEREDITO = pd.DataFrame(
-    [(date(2026, 12, 3), 1, 1, "Expandir com cautela", datetime(2026, 12, 4, tzinfo=timezone.utc))],
+    [(date(2026, 12, 3), 1, 1, "Expandir com cautela", datetime(2026, 12, 4, tzinfo=UTC))],
     columns=["data_referencia", "favoraveis", "desfavoraveis", "veredito", "calculado_em"],
 )
 
@@ -69,7 +69,7 @@ def limpar_cache():
 @pytest.fixture
 def banco_falso(monkeypatch):
     """Respostas fixas por consulta; ``estado`` permite trocar uma delas dentro do teste."""
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     estado = {
         "sinais": SINAIS.copy(),
         "veredito": VEREDITO.copy(),

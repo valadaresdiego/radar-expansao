@@ -5,7 +5,7 @@ Sem banco e sem rede: ``dados.executar_consulta`` devolve DataFrames fixos confo
 
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -72,7 +72,7 @@ def limpar_cache():
 @pytest.fixture
 def banco_falso(monkeypatch):
     """Estado mutável: o teste troca ``ranking``, ``sem_dados`` e ``pesos`` e reexecuta a página."""
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     estado = {
         "ranking": fabricar_ranking(12),
         "sem_dados": SEM_DADOS.copy(),

@@ -1,6 +1,6 @@
 """Página Brasil por região, src/app/paginas/4_Brasil_por_Regiao.py (issue #29; PRD M5), com dados falsos."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -39,7 +39,7 @@ def limpar_cache():
 
 @pytest.fixture
 def pagina_falsa(monkeypatch):
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     estado = {"regioes": REGIOES, "corte": CORTE}
 
     def executar(sql, params=None):

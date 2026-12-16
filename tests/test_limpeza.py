@@ -26,9 +26,9 @@ def test_ausente_ou_invalido_vira_none(texto):
 @pytest.mark.parametrize(
     "texto, esperado",
     [
-        ("6365", Decimal("6365")),
+        ("6365", Decimal(6365)),
         ("-0.32", Decimal("-0.32")),
-        ("130197671", Decimal("130197671")),
+        ("130197671", Decimal(130197671)),
         ("0.47", Decimal("0.47")),
     ],
 )

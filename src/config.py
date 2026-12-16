@@ -42,7 +42,7 @@ def ler_streamlit_secret(nome: str) -> str | None:
         return None
     try:
         valor = st.secrets.get(nome)
-    except Exception:  # sem secrets.toml o Streamlit levanta FileNotFoundError ou similar
+    except Exception:  # noqa: BLE001  sem secrets.toml o Streamlit levanta FileNotFoundError ou similar
         return None
     return None if valor is None else str(valor)
 

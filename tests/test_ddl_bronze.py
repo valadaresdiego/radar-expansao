@@ -10,7 +10,6 @@ import pytest
 
 from src.transformacao import runner
 
-
 pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 
 
@@ -73,7 +72,7 @@ def inserir(conn, tabela: str, execucao_id, payload: dict, hash_: str, fonte: st
     nomes = ", ".join(colunas)
     marcadores = ", ".join(["%s"] * len(colunas))
     cursor = conn.execute(
-        f"INSERT INTO bronze.{tabela} ({nomes}) VALUES ({marcadores})"  # noqa: S608 - nomes fixos do teste
+        f"INSERT INTO bronze.{tabela} ({nomes}) VALUES ({marcadores})"
         f" ON CONFLICT ON CONSTRAINT {cfg['constraint']} DO NOTHING",
         list(colunas.values()),
     )
@@ -81,7 +80,7 @@ def inserir(conn, tabela: str, execucao_id, payload: dict, hash_: str, fonte: st
 
 
 def contar(conn, tabela: str) -> int:
-    return conn.execute(f"SELECT count(*) FROM bronze.{tabela}").fetchone()[0]  # noqa: S608
+    return conn.execute(f"SELECT count(*) FROM bronze.{tabela}").fetchone()[0]
 
 
 @pytest.mark.parametrize("tabela", TODAS)
@@ -115,7 +114,7 @@ def test_payload_diferente_na_mesma_particao_gera_duas_linhas(conn_teste, tabela
 def test_coletado_em_tem_padrao_agora(conn_teste, tabela):
     inserir(conn_teste, tabela, criar_execucao(conn_teste), {"v": 1}, "hash-a")
     (preenchido,) = conn_teste.execute(
-        f"SELECT coletado_em IS NOT NULL FROM bronze.{tabela}"  # noqa: S608
+        f"SELECT coletado_em IS NOT NULL FROM bronze.{tabela}"
     ).fetchone()
     assert preenchido
 
@@ -123,23 +122,20 @@ def test_coletado_em_tem_padrao_agora(conn_teste, tabela):
 @pytest.mark.parametrize("tabela", TODAS)
 def test_fonte_invalida_e_recusada(conn_teste, tabela):
     execucao_id = criar_execucao(conn_teste)
-    with pytest.raises(psycopg.errors.CheckViolation):
-        with conn_teste.transaction():
-            inserir(conn_teste, tabela, execucao_id, {"v": 1}, "hash-a", fonte="IPEA")
+    with pytest.raises(psycopg.errors.CheckViolation), conn_teste.transaction():
+        inserir(conn_teste, tabela, execucao_id, {"v": 1}, "hash-a", fonte="IPEA")
 
 
 @pytest.mark.parametrize("tabela", TODAS)
 def test_execucao_inexistente_e_recusada(conn_teste, tabela):
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        with conn_teste.transaction():
-            inserir(
-                conn_teste, tabela, "00000000-0000-0000-0000-000000000000", {"v": 1}, "hash-a"
-            )
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), conn_teste.transaction():
+        inserir(
+            conn_teste, tabela, "00000000-0000-0000-0000-000000000000", {"v": 1}, "hash-a"
+        )
 
 
 @pytest.mark.parametrize("tabela", TODAS)
 def test_payload_hash_e_obrigatorio(conn_teste, tabela):
     execucao_id = criar_execucao(conn_teste)
-    with pytest.raises(psycopg.errors.NotNullViolation):
-        with conn_teste.transaction():
-            inserir(conn_teste, tabela, execucao_id, {"v": 1}, None)
+    with pytest.raises(psycopg.errors.NotNullViolation), conn_teste.transaction():
+        inserir(conn_teste, tabela, execucao_id, {"v": 1}, None)

@@ -10,7 +10,6 @@ import pytest
 
 from src.transformacao import runner
 
-
 pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 
 ARQUIVO_SEED = runner.PASTA_SQL / runner.PASTA_DDL / "07_seed_pesos_ranking.sql"
@@ -293,9 +292,8 @@ def test_seed_nao_sobrescreve_ajuste_feito_no_banco(conn_teste):
     ],
 )
 def test_checks_recusam_dominio_invalido(conn_teste, sql):
-    with pytest.raises(psycopg.errors.CheckViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(sql)
+    with pytest.raises(psycopg.errors.CheckViolation), conn_teste.transaction():
+        conn_teste.execute(sql)
 
 
 def test_checks_aceitam_dominios_da_spec(conn_teste):
@@ -315,6 +313,5 @@ def test_checks_aceitam_dominios_da_spec(conn_teste):
 def test_pk_duplicada_em_ranking_e_recusada(conn_teste):
     sql = "INSERT INTO gold.ranking_expansao (recorte_tipo, recorte, municipio_id) VALUES ('uf', 'MG', '3100104')"
     conn_teste.execute(sql)
-    with pytest.raises(psycopg.errors.UniqueViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(sql)
+    with pytest.raises(psycopg.errors.UniqueViolation), conn_teste.transaction():
+        conn_teste.execute(sql)

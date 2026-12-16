@@ -7,10 +7,11 @@ e o principal motivo de cada uma, e a data dos dados (banner de frescor, desenha
 ``componentes.iniciar_pagina``). Os pesos mostrados vêm de ``gold.pesos_ranking``.
 """
 
+import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 from typing import NamedTuple
 
 import pandas as pd
-import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
 
 from src.app import componentes, dados

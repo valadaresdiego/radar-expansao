@@ -856,7 +856,7 @@ Comportamentos:
 - **Página Início (`main.py`, issue #25):** de cima para baixo, sem clique: título, veredito do termômetro (`:cor[veredito]`, cor de `CORES_VEREDITO`) com a contagem de sinais favoráveis/desfavoráveis e os 3 sinais resumidos; "Cidades para priorizar" com o top 5 do filtro atual (padrão MG, 100 a 500 mil; o título mostra UF, região ou Brasil), cada cidade com posição, nome, população, nota final e o principal motivo (`Destaque: <nome do critério> (<indicador curto>, nota N de 100)`, ex.: `Destaque: poder de compra (PIB per capita, nota 87 de 100)`, do critério de maior contribuição via `identificar_criterio_principal`); linha dos pesos lida de `gold.pesos_ranking`; **resumo por IA (issue #40, R15)** num quadro logo acima dos cartões, com o texto de `dados.ler_resumo_ia(recorte_tipo, recorte)` (`filtros.recorte`), o selo "Gerado por IA" (inalterado na troca de provedor da issue #97: o selo não cita o modelo) e a data de geração (horário de Brasília). **Só na faixa padrão** (o resumo é calculado para ela): com outra faixa não aparece, nem há consulta. Também **não aparece** (sem aviso: é complemento) quando não há resumo no recorte, quando a tabela ainda não existe no banco ou quando as cinco cidades que o resumo recebeu (`entrada.ranking[].nome`) não são as do top 5 atual, caso de uma gold nova cuja IA falhou, para nunca mostrar um texto sobre um ranking antigo. O `$` do texto é escapado para o Markdown não abri-lo como fórmula; links para as demais páginas (`st.page_link`, ou texto com o nome do menu se a página ainda não existe). Filtro sem município mostra a mensagem de filtro vazio; sem veredito na gold, um aviso informativo; ausente aparece como `—`.
 - **Mercado da UF** (`paginas/2_Mercado_da_UF.py`, M1–M4): uma leitura só, `ler_indicadores(uf, regiao)` sem faixa, e quatro blocos com título em forma de pergunta (barras horizontais plotly com valores em pt-BR, tabela recolhida e legenda "Fonte · ano" sob cada um). M1, M2 e M3 valem para todos os municípios do recorte (sem o filtro de faixa; nulos ficam de fora, nunca viram zero) e mostram os 10 maiores por `populacao`, `cagr_pop_pct` (com `janela_pop`) e `pib_per_capita` (com `ano_pib`). M4 usa a faixa de população do filtro (padrão 100–500 mil), `acima_media_uf` verdadeiro, ordenado por `pib_per_capita` (top 10; a legenda diz quantas atendem) e traça `pib_pc_uf` como linha de referência. **UF = "Todas":** o recorte passa a ser a região escolhida ou, sem região, o Brasil; os títulos mudam ("na região Sudeste", "no Brasil"), os municípios levam a sigla da UF no rótulo e, como `pib_pc_uf` é a média da UF de cada município, a linha de referência some (a coluna "Média da UF" continua na tabela). Recorte sem município: mensagem de filtro vazio; bloco sem dado: aviso no próprio bloco.
 - **Brasil por região (issue #29):** visão nacional, os filtros da sidebar não se aplicam. Um `st.radio` alterna a medida e a ordenação entre "% dos municípios" (padrão) e "Quantidade de municípios"; a frase-resposta (`st.subheader`) segue a região do topo da ordenação escolhida; barras horizontais plotly (região no topo destacada, rótulo `% (n de total)`); tabela com os mesmos números; nota do corte ("PIB per capita alto = a partir do percentil 75 nacional (R$ N em ano)", de `ler_corte_pib_pc_alto`); legenda "Fonte · ano" do PIB. Região sem município com PIB per capita mostra `—` e vai para o fim. Sem linhas na view, a página mostra um aviso próprio (não a mensagem de filtro vazio, que fala de faixa de população).
-- **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`.
+- **Imports:** `streamlit run src/app/main.py` só põe `src/app/` no `sys.path`; por isso `main.py` e cada página começam com `import raiz` e depois `from src.app import componentes, dados`. O `ruff.toml` garante essa ordem (§9.3).
 
 **Página Ranking (issue #26, `paginas/1_Ranking.py`).**
 - Dados: `dados.calcular_ranking(uf, regiao, pop_min, pop_max, pesos=None)` (`pesos` = `{criterio: peso 0–1}`; vai como parâmetro JSON `%(pesos)s::jsonb`, nunca no texto do SQL; o cache usa o conteúdo do dict), `dados.ler_sem_dados(...)` e `dados.ler_pesos()`; nenhum SQL, peso ou fórmula na página.
@@ -889,7 +889,7 @@ Comportamentos:
 | Agendamento | GitHub Actions (cron) |
 | Testes | `pytest` |
 | Config | `python-dotenv` |
-| Dependências | Dois arquivos (issue #81): `requirements-pipeline.txt` tem só o que o pipeline importa (`requests`, `psycopg[binary]`, `python-dotenv`) e é o que os workflows instalam (§9.4); `requirements.txt` inclui esse arquivo com `-r` e soma o app (`streamlit`, `pandas`, `plotly`) e os testes (`pytest`, `responses`). O Streamlit Community Cloud instala o `requirements.txt` (§9.5). Biblioteca nova usada fora de `src/app/` vai no `requirements-pipeline.txt`; o pipeline não pode importar `streamlit`, `pandas` nem `plotly` |
+| Dependências | Dois arquivos (issue #81): `requirements-pipeline.txt` tem só o que o pipeline importa (`requests`, `psycopg[binary]`, `python-dotenv`) e é o que os workflows instalam (§9.4); `requirements.txt` inclui esse arquivo com `-r` e soma o app (`streamlit`, `pandas`, `plotly`), os testes (`pytest`, `responses`) e o lint (`ruff`, com a versão fixa). O Streamlit Community Cloud instala o `requirements.txt` (§9.5). Biblioteca nova usada fora de `src/app/` vai no `requirements-pipeline.txt`; o pipeline não pode importar `streamlit`, `pandas` nem `plotly` |
 | Gestão de tarefas | GitHub Issues no repositório do projeto; commits citam a issue (`Refs #N` / `Closes #N`) |
 
 ### 9.2 Estrutura do repositório
@@ -934,6 +934,7 @@ radar-expansao/
 │   └── resumo_ranking.md       # prompt do resumo por IA, com `versao: N` no cabeçalho (§11.1)
 ├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
 ├── pytest.ini                  # pythonpath = . e testpaths = tests
+├── ruff.toml                   # lint: versão fixa do ruff, py312, linha de 120, `import raiz` primeiro
 ├── requirements.txt            # app + testes; inclui o requirements-pipeline.txt (§9.1)
 ├── requirements-pipeline.txt   # só o pipeline: o que bcb.yml e ibge.yml instalam
 └── .env.example
@@ -962,7 +963,12 @@ streamlit run src/app/main.py
 docker compose up -d --wait
 pytest -rs                        # sem TEST_DB_URL ou sem o banco, os testes de integração viram skip
 docker compose down               # apaga o banco de teste
+
+# 7. Lint (ruff.toml; tem de sair com 0 erros)
+python -m ruff check src tests
 ```
+
+**Lint (issue #79).** O `ruff.toml` fixa a versão do ruff (`required-version`, a mesma do `requirements.txt`) e usa as regras padrão dela, então todo mundo roda o mesmo conjunto. Também define `target-version = "py312"`, `line-length = 120` e uma seção própria do isort para o `import raiz` (§8, "Imports"), que fica antes da biblioteca padrão em `main.py` e nas páginas. Exceções: `DTZ007` nos testes, porque as datas das fixtures são datas, e não instantes; e `noqa` com o motivo na linha, nos dois `except Exception` que não podem derrubar o pipeline nem o app (`src/config.py`, `src/resumo_ia.py`).
 
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.

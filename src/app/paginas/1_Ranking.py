@@ -12,11 +12,12 @@ bloqueada com mensagem e o ranking segue com os últimos pesos válidos (não no
 ``gold.fn_ranking(p_pesos => ...)`` via ``dados.calcular_ranking(pesos=...)``; o padrão vem do banco.
 """
 
+import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 from datetime import datetime
 
 import pandas as pd
 import plotly.graph_objects as go
-import raiz  # noqa: F401  (põe a raiz do repositório no sys.path)
 import streamlit as st
 
 from src.app import componentes, dados

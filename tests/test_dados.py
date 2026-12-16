@@ -11,7 +11,7 @@ import json
 import re
 import uuid
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -142,7 +142,7 @@ def test_calcular_ranking_pesos_usa_o_cache(consultas):
 
 def test_ranking_e_fn_ranking_tem_as_mesmas_colunas():
     def colunas(sql):
-        return re.search(r"SELECT(.*?)FROM", sql, re.S).group(1).split()
+        return re.search(r"SELECT(.*?)FROM", sql, re.DOTALL).group(1).split()
 
     assert colunas(dados.SQL_RANKING) == colunas(dados.SQL_FN_RANKING)
 
@@ -206,7 +206,7 @@ def test_conectar_app_usa_a_url_do_app(monkeypatch):
     class ConexaoFalsa:
         read_only = False
 
-        class adapters:  # noqa: N801
+        class adapters:
             @staticmethod
             def register_loader(tipo, loader):
                 urls.append(("loader", tipo, loader))
@@ -428,7 +428,7 @@ def test_termometro(gold_sintetica):
 
 
 def test_frescor_e_execucoes(gold_sintetica):
-    agora = datetime.now(timezone.utc)  # a idade da "rodando" é medida pelo relógio do banco
+    agora = datetime.now(UTC)  # a idade da "rodando" é medida pelo relógio do banco
     nova_execucao(gold_sintetica, "sucesso", agora - timedelta(days=3), agora - timedelta(days=3, minutes=-5))
     falha = nova_execucao(gold_sintetica, "falha", agora - timedelta(days=1), agora - timedelta(days=1, minutes=-1))
     nova_execucao(gold_sintetica, "rodando", agora)
@@ -456,7 +456,7 @@ def test_frescor_e_execucoes(gold_sintetica):
 
 
 def test_execucao_travada_vira_falha_no_banner_e_travada_na_lista(gold_sintetica):
-    agora = datetime.now(timezone.utc)
+    agora = datetime.now(UTC)
     limite = timedelta(minutes=db.MINUTOS_EXECUCAO_TRAVADA)
     sucesso_em = agora - timedelta(days=1)
     nova_execucao(gold_sintetica, "sucesso", sucesso_em, sucesso_em)

@@ -1,6 +1,6 @@
 """Página Início, src/app/main.py (issue #25, spec.md §8): AppTest com dados falsos, sem banco."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -69,7 +69,7 @@ def limpar_cache():
 
 @pytest.fixture
 def app_falso(monkeypatch):
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     estado = {
         "ranking": ranking_falso(),
         "sinais": SINAIS,
@@ -195,7 +195,7 @@ def test_links_para_as_demais_paginas(app_falso):
 
 
 def test_banner_de_frescor_alerta_com_dados_velhos(app_falso):
-    velho = datetime.now(timezone.utc) - timedelta(days=30)
+    velho = datetime.now(UTC) - timedelta(days=30)
     app_falso["frescor"] = {
         "ultimo_sucesso_em": velho,
         "ultima_status": "sucesso",
@@ -214,7 +214,7 @@ def resumo_falso(ranking: pd.DataFrame | None = None, texto: str = "Cidade 1 lid
         "modelo": "openai/gpt-oss-120b",
         "prompt_versao": "1",
         "entrada": {"ranking": [{"nome": nome} for nome in ranking.head(5)["nome"]]},
-        "gerado_em": datetime(2026, 12, 4, 12, 30, tzinfo=timezone.utc),
+        "gerado_em": datetime(2026, 12, 4, 12, 30, tzinfo=UTC),
     }
 
 

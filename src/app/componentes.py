@@ -25,7 +25,8 @@ import inspect
 import logging
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -247,7 +248,7 @@ def formatar_data_hora(valor) -> str:
 def converter_para_brasilia(instante: datetime) -> datetime:
     """``timestamptz`` (UTC) → horário de Brasília. Sem fuso, assume UTC (convenção do banco)."""
     if instante.tzinfo is None:
-        instante = instante.replace(tzinfo=timezone.utc)
+        instante = instante.replace(tzinfo=UTC)
     return instante.astimezone(FUSO_BRASILIA)
 
 
@@ -258,7 +259,7 @@ def formatar_faixa_populacao(pop_min: int, pop_max: int) -> str:
 
 def _area_com_sinal(anel: list) -> float:
     """Fórmula do laço em (lon, lat): > 0 anti-horário, < 0 horário."""
-    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(anel, anel[1:])) / 2
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in pairwise(anel)) / 2
 
 
 def _orientar_poligono(poligono: list) -> list:
@@ -488,7 +489,7 @@ def avaliar_frescor(frescor: Mapping, agora: datetime | None = None) -> list[Avi
     - Última execução terminada com ``falha``: aviso com a data dos dados exibidos.
     - Senão: ``ok`` com a data da última atualização.
     """
-    agora = agora or datetime.now(timezone.utc)
+    agora = agora or datetime.now(UTC)
     sucesso_em = frescor.get("ultimo_sucesso_em")
     sucesso_em = None if eh_ausente(sucesso_em) else sucesso_em
     avisos: list[AvisoFrescor] = []

@@ -1,6 +1,6 @@
 """Página Mercado da UF (M1–M4) renderizada com ``AppTest`` e dados falsos (issue #27, spec.md §8)."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -59,7 +59,7 @@ def limpar_cache():
 
 @pytest.fixture
 def app_falso(monkeypatch):
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     indicadores = montar_indicadores()
     chamadas = []
 

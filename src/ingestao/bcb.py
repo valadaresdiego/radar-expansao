@@ -8,7 +8,7 @@ chama (pipeline) controla a transação.
 """
 
 import logging
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import psycopg
 import requests
@@ -25,6 +25,11 @@ FONTE = "BCB"
 DIAS_SOBREPOSICAO = 10  # folga sobre o watermark: cobre feriados e correções da fonte (spec.md §7)
 
 SQL_WATERMARK = "SELECT max(data) FROM silver.fato_indicador_macro WHERE indicador = %s"
+
+
+def hoje_utc() -> date:
+    """Hoje em UTC, como o ``current_date`` do banco e o relógio do GitHub Actions."""
+    return datetime.now(UTC).date()
 
 
 def _somar_anos(dia: date, anos: int) -> date:
@@ -125,10 +130,11 @@ def coletar_serie(
     """Coleta um indicador do BCB (ex.: ``selic_meta``, ``dolar``) e grava na bronze.
 
     ``data_inicial`` padrão = ``data_inicio_carga`` do indicador; ``data_final`` padrão =
-    hoje (avaliado na chamada). Com ``incremental=True`` e sem ``data_inicial`` explícita, o
-    início é ``max(data)`` da silver menos 10 dias (``DIAS_SOBREPOSICAO``); sem watermark, volta
-    ao ``data_inicio_carga``. O intervalo vira janelas de até 5 anos, uma chamada cada.
-    Devolve quantas linhas novas entraram (0 se todas as respostas já existiam).
+    hoje em UTC, como o ``current_date`` do banco (avaliado na chamada). Com
+    ``incremental=True`` e sem ``data_inicial`` explícita, o início é ``max(data)`` da silver
+    menos 10 dias (``DIAS_SOBREPOSICAO``); sem watermark, volta ao ``data_inicio_carga``.
+    O intervalo vira janelas de até 5 anos, uma chamada cada. Devolve quantas linhas novas
+    entraram (0 se todas as respostas já existiam).
 
     Erros: ``ValueError`` para indicador inexistente ou que não é do BCB; ``ErroColeta``
     (de ``http.py``) em falha HTTP. Sem commit/rollback aqui: se a 2ª janela falhar, a
@@ -140,7 +146,7 @@ def coletar_serie(
         if marca is not None:
             data_inicial = max(marca - timedelta(days=DIAS_SOBREPOSICAO), data_inicio_carga)
     data_inicial = data_inicial or data_inicio_carga
-    data_final = data_final or date.today()
+    data_final = data_final or hoje_utc()
     endpoint = f"/dados/serie/bcdata.sgs.{serie_codigo}/dados"
     inseridas = 0
     for inicio, fim in gerar_janelas(data_inicial, data_final):

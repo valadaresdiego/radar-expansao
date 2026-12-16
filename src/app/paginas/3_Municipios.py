@@ -1,11 +1,12 @@
 """Municípios: tabela pesquisável de ``gold.indicadores_municipio`` e cartão do município (issue #28)."""
 
+import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 import re
 import unicodedata
 
 import pandas as pd
 import plotly.graph_objects as go
-import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
 
 from src.app import componentes as c
