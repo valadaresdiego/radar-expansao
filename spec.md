@@ -2,8 +2,8 @@
 
 | Item | Valor |
 |---|---|
-| Status | Rascunho v1 |
-| Última atualização | 2026-12-10 |
+| Status | v1 |
+| Última atualização | 2026-12-16 |
 | Documentos relacionados | `prd.md` (requisitos), `Contexto.md` (desafio), `AGENTS.md` (convenções) |
 | Stack | Python 3.12 · Requests · SQL (PostgreSQL/Supabase) · Streamlit · GitHub Actions |
 
