@@ -146,7 +146,9 @@ def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
     primeira = banco_falso["ranking"].iloc[0]
     assert tela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
     assert tela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
-    assert tabela["Principal motivo"][0] in {"Tamanho de mercado", "Poder de compra"}
+    principal = c.identificar_criterio_principal(primeira)
+    assert principal in {"populacao", "pib_per_capita"}
+    assert tabela["Principal motivo"][0] == c.rotular_motivo(principal)  # ex.: "Poder de compra (PIB per capita)"
 
 
 def test_soma_das_barras_e_a_nota_final(banco_falso):
@@ -426,6 +428,7 @@ def test_csv_leva_o_ranking_completo_na_ordem_da_tela(pagina):
     assert tabela["Top 5"].tolist() == ["Sim"] * 5 + ["Não"] * 7
     tela = texto_exibido(pagina.estilizar_top(pagina.montar_tabela_top(ranking)))
     assert tabela["Nota final"].tolist()[:10] == tela["Nota final"].tolist()
+    assert tabela["Principal motivo"].tolist()[:10] == tela["Principal motivo"].tolist()
 
 
 def test_csv_ausente_vira_vazio_nunca_zero(pagina):

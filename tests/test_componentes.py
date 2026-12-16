@@ -124,8 +124,8 @@ def test_criterios_apontam_para_colunas_do_ranking():
     for criterio in c.CRITERIOS.values():
         assert f"r.{criterio.coluna_nota}" in dados.SQL_RANKING
         assert f"r.{criterio.coluna_contribuicao}" in dados.SQL_RANKING
-        assert criterio.nome and criterio.descricao and criterio.indicador
-        assert not re.search(r"\d+\s*%", criterio.descricao + criterio.indicador)  # sem peso no texto
+        assert criterio.nome and criterio.descricao and criterio.indicador and criterio.indicador_curto
+        assert not re.search(r"\d+\s*%", criterio.descricao + criterio.indicador + criterio.indicador_curto)  # sem peso no texto
 
 
 def test_criterio_principal():
@@ -134,6 +134,16 @@ def test_criterio_principal():
     empate = {"contrib_populacao": 10.0, "contrib_pib_pc": 10.0}
     assert c.identificar_criterio_principal(empate) == "populacao"
     assert c.identificar_criterio_principal({"contrib_populacao": float("nan")}) is None
+
+
+def test_motivo_diz_o_indicador_em_linguagem_simples():
+    """Issue #83: o motivo diz qual indicador puxou a nota, com o texto do mapa único ``CRITERIOS``."""
+    assert c.rotular_motivo("pib_per_capita") == "Poder de compra (PIB per capita)"
+    assert c.rotular_motivo("populacao") == "Tamanho de mercado (número de habitantes)"
+    assert c.rotular_motivo("crescimento_pop") == "Crescimento populacional (ritmo anual desde o último Censo)"
+    assert c.rotular_motivo("dinamismo") == "Dinamismo econômico (crescimento real do PIB per capita)"
+    for criterio in c.CRITERIOS.values():  # curto de verdade: cabe na coluna da tabela
+        assert len(criterio.indicador_curto) <= 45, criterio.indicador_curto
 
 
 def test_rotulos_cobrem_os_dominios_da_gold():

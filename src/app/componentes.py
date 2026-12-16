@@ -47,6 +47,7 @@ class Criterio:
 
     nome: str
     indicador: str
+    indicador_curto: str  # o indicador em poucas palavras, para o "principal motivo" (issue #83)
     descricao: str
     coluna_nota: str  # percentil 0–100 em gold.ranking_expansao / fn_ranking
     coluna_contribuicao: str  # nota × peso
@@ -57,6 +58,7 @@ CRITERIOS: dict[str, Criterio] = {
     "populacao": Criterio(
         nome="Tamanho de mercado",
         indicador="População estimada mais recente",
+        indicador_curto="número de habitantes",
         descricao="Mais gente por perto significa mais alunos potenciais para cada unidade.",
         coluna_nota="pctl_populacao",
         coluna_contribuicao="contrib_populacao",
@@ -64,6 +66,7 @@ CRITERIOS: dict[str, Criterio] = {
     "pib_per_capita": Criterio(
         nome="Poder de compra",
         indicador="PIB per capita do último ano disponível",
+        indicador_curto="PIB per capita",
         descricao="Renda maior sustenta a mensalidade de uma rede de posicionamento intermediário.",
         coluna_nota="pctl_pib_pc",
         coluna_contribuicao="contrib_pib_pc",
@@ -71,6 +74,7 @@ CRITERIOS: dict[str, Criterio] = {
     "crescimento_pop": Criterio(
         nome="Crescimento populacional",
         indicador="Crescimento anual da população desde o último Censo",
+        indicador_curto="ritmo anual desde o último Censo",
         descricao="Cidade que cresce traz demanda nova e menos concorrência estabelecida.",
         coluna_nota="pctl_cresc_pop",
         coluna_contribuicao="contrib_cresc_pop",
@@ -78,6 +82,7 @@ CRITERIOS: dict[str, Criterio] = {
     "dinamismo": Criterio(
         nome="Dinamismo econômico",
         indicador="Crescimento real do PIB per capita (descontada a inflação) nos últimos 3 anos",
+        indicador_curto="crescimento real do PIB per capita",
         descricao="Separa as cidades que estão enriquecendo das ricas, mas estagnadas.",
         coluna_nota="pctl_dinamismo",
         coluna_contribuicao="contrib_dinamismo",
@@ -124,6 +129,15 @@ def identificar_criterio_principal(linha: Mapping) -> str | None:
         if maior is None or valor > maior:
             melhor, maior = chave, valor
     return melhor
+
+
+def rotular_motivo(chave: str) -> str:
+    """"Poder de compra (PIB per capita)": o critério e o indicador que puxou a nota (issue #83).
+
+    Texto da coluna "Principal motivo" do Ranking (tela e CSV); a Início usa os mesmos campos.
+    """
+    criterio = CRITERIOS[chave]
+    return f"{criterio.nome} ({criterio.indicador_curto})"
 
 
 # --- Formatadores pt-BR ---------------------------------------------------------------------

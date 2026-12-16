@@ -51,7 +51,7 @@ def montar_tabela_top(ranking: pd.DataFrame, limite: int = TOP_TABELA) -> pd.Dat
             "Posição": linha["posicao"],
             "Município": linha["nome"],
             "UF": linha["uf_sigla"],
-            "Principal motivo": CRITERIOS[principal].nome if principal else TRACO,
+            "Principal motivo": componentes.rotular_motivo(principal) if principal else TRACO,
         }
         for criterio in CRITERIOS.values():
             registro[criterio.nome] = linha[criterio.coluna_nota]
@@ -255,7 +255,7 @@ def montar_tabela_csv(ranking: pd.DataFrame) -> pd.DataFrame:
     saida["Município"] = ranking["nome"]
     saida["UF"] = ranking["uf_sigla"]
     saida["Principal motivo"] = [
-        CRITERIOS[p].nome if (p := componentes.identificar_criterio_principal(linha)) else pd.NA
+        componentes.rotular_motivo(p) if (p := componentes.identificar_criterio_principal(linha)) else pd.NA
         for _, linha in ranking.iterrows()
     ]
     for criterio in CRITERIOS.values():
