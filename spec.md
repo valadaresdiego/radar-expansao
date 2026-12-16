@@ -232,7 +232,7 @@ Conferido em **2026-12-09** chamando a API.
 | Volume | 27 chamadas (uma por UF), 5.570 polígonos, **3,6 MB** de JSON no total (maior: MG, 853 municípios, 500 KB; menor: DF, 1 KB). Cabeçalho `Cache-Control: max-age=604800` |
 | Periodicidade | A malha muda raramente: carga só no `--full` ou quando a UF ainda não tem malha (§7) |
 
-> O município **5101837 (Boa Esperança do Norte, MT)** não vem na malha de MT (instalado depois da malha do IBGE; 5.570 polígonos contra 5.571 municípios na Localidades). Ele não aparece no mapa: o app só desenha quem está em `gold.malha_municipio`.
+> O município **5101837 (Boa Esperança do Norte, MT)** não vem na malha de MT (instalado depois da malha do IBGE; 5.570 polígonos contra 5.571 municípios na Localidades). Ele não aparece no mapa: o app só desenha quem está em `gold.malha_municipio`. A checagem `malha_cobre_municipios` (§11) tolera essa ausência pelos dados, sem o código no SQL, e avisa se faltar malha de município antigo ou de uma UF inteira.
 
 ---
 
@@ -1048,6 +1048,7 @@ Checagens em `src/transformacao/sql/90_qualidade/`, registradas em `ops.checagem
 | `gold.contexto_macro` sem mês faltando, com o mês corrente e com Selic no último mês | gold | não |
 | Termômetro com sinal coerente com a variação e datas dos sinais a no máximo 80 dias uma da outra | gold | não |
 | Todo número do resumo por IA existe nos dados de entrada (`resumo_ia_numeros`, §11.1) | gold | não |
+| `gold.malha_municipio` cobre os municípios de `gold.indicadores_municipio`, tolerando o município recente | gold | não |
 
 **Detalhes das checagens da silver** (`silver_01_bloqueantes.sql` e `silver_02_alertas.sql`, uma linha em `ops.checagem_qualidade` por checagem e execução; `detalhe` com os números ou códigos que falharam, até 500 caracteres):
 
@@ -1092,6 +1093,7 @@ O `ROLLBACK` também desfaz as etapas `gold / <tabela>` que os `.sql` gravaram e
 | `contexto_macro_selic_atual` | `selic_meta` não nula no último mês de `contexto_macro` |
 | `termometro_sinal_coerente` | `sinal` NULL se e só se `variacao` NULL; `favoravel` exige `variacao < 0` e `desfavoravel` exige `variacao > 0`. Confere só o sinal da variação: os limiares moram em `20_gold/04_termometro.sql` (§5.6) e não são repetidos aqui; o limite exato é coberto por `tests/test_termometro.py` |
 | `termometro_datas_proximas` | `max(data_referencia) − min(data_referencia)` dos sinais ≤ **80 dias**; sinal sem `data_referencia` reprova. O IPCA de um mês M (dia 1) só sai por volta do dia 10 de M+1, então no pior dia normal (dia 9) o último IPCA tem uns 70 dias de atraso frente à Selic e ao dólar do dia. 80 dias dá folga para feriado e atraso de divulgação do IBGE, e um mês de IPCA perdido (~100 dias) dispara. Alternativas descartadas: 45 dias (dispararia no atraso normal) e comparar com a data de hoje (alertaria também quando só o BCB atrasa) |
+| `malha_cobre_municipios` | issue #94. Todo município de `gold.indicadores_municipio` tem linha em `gold.malha_municipio`, e a malha não tem município fora dele. **Tolerância derivada dos dados, a mesma do §6.4:** município sem malha é aceito quando não tem nenhum valor não nulo em `silver.fato_indicador_municipal` até o último ano de algum agregado municipal (basta o de último ano mais antigo, hoje o Censo 2022), ou seja, ainda não existia no período de alguma fonte. Hoje isso vale só para 5101837 (§2.4). Município antigo sem malha, UF inteira sem malha ou malha com município fora do cadastro reprovam; agregado sem fato fica fora da conta e, sem nenhum fato municipal na silver, nenhuma ausência é tolerada. O `detalhe` dá `<com malha> de <municípios> municípios com malha` e, por UF divergente, `faltam`/`sobram` com até 5 códigos; os tolerados vêm contados (e listados quando nada diverge). Qualquer das duas tabelas vazia reprova. A malha é só do mapa (R13): reprovar não mexe no ranking |
 
 Os dois limites numéricos (999 milésimos e 80 dias) ficam num único `VALUES` no topo do arquivo; um teste confere que o SQL e esta seção dizem o mesmo.
 
