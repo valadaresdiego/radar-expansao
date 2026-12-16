@@ -150,7 +150,7 @@ sequenceDiagram
 
 ### 1.3 Princípios
 - **Bronze é imutável e append-only.** Nunca se apaga ou altera uma resposta bruta.
-- **Idempotência em todas as camadas.** Rodar duas vezes com os mesmos dados produz o mesmo estado (bronze deduplica por hash, silver faz upsert, gold é reconstruída).
+- **Idempotência em todas as camadas.** Rodar duas vezes com os mesmos dados produz o mesmo estado (bronze deduplica por hash, silver faz upsert, gold é reconstruída; a `gold.malha_municipio` é sincronizada, com o mesmo estado final de uma reconstrução, §3.4).
 - **Uma única fonte da regra de negócio.** O ranking existe só em `gold.fn_ranking()`. A tabela `gold.ranking_expansao` e o dashboard usam essa função.
 - **Gold é atômica.** É reconstruída dentro de uma transação. O dashboard nunca lê um estado parcial.
 
@@ -456,7 +456,7 @@ Notas de `gold.indicadores_municipio` (`20_gold/01_indicadores_municipio.sql`): 
 | geometria | jsonb | GeoJSON `geometry` (qualidade mínima) |
 | atualizado_em | timestamptz | |
 
-Notas de `gold.malha_municipio`: só entram municípios que têm geometria (um município sem polígono, como o 5101837, fica de fora e o mapa não o desenha); sem malha carregada a tabela fica vazia e a página avisa. Reconstruída com `TRUNCATE` + `INSERT` na transação da gold (§1.3), com índices em `uf_sigla` e `regiao_sigla`. Não tem notas nem posição: o app junta, em pandas, a geometria com o DataFrame de ranking que já está na tela (assim o mapa segue filtros e pesos sem duplicar a regra do ranking, AGENTS.md regra 8). A etapa `gold / malha_municipio` registra `linhas_inseridas`. Tamanho medido (2026-12-09, malha completa): JSON bruto 3,6 MB; na bronze, ~1,5 MB (o Postgres comprime o `jsonb` grande em TOAST); silver e gold, ~4,7 MB cada (geometrias por município, sem compressão); **~11 MB no total por carga**, cerca de 2% do limite de 500 MB. Cada versão nova da malha acrescenta ~1,5 MB à bronze.
+Notas de `gold.malha_municipio`: só entram municípios que têm geometria (um município sem polígono, como o 5101837, fica de fora e o mapa não o desenha); sem malha carregada a tabela fica vazia e a página avisa. **Sincronizada, e não reconstruída** (issue #93), na transação da gold (§1.3), com índices em `uf_sigla` e `regiao_sigla`: um único comando apaga a linha que saiu da silver, atualiza a que tem nome, UF, região ou geometria diferente (`IS DISTINCT FROM`) e insere a nova. O estado final é o mesmo de `TRUNCATE` + `INSERT`, mas a execução do BCB, em que a malha não muda, não escreve nenhuma linha (antes regravava ~4,7 MB por dia, com tupla morta e WAL). `atualizado_em` passa a dizer quando a linha mudou pela última vez. Não se usa `INSERT ... ON CONFLICT DO UPDATE WHERE`: ele trava cada linha em conflito antes de testar o `WHERE`, e a trava grava WAL nas ~5.570 linhas mesmo sem mudança. Também não se compara só o `atualizado_em` da silver: um município renomeado em `dim_municipio` não mexe na malha da silver e ficaria com o nome antigo. Não tem notas nem posição: o app junta, em pandas, a geometria com o DataFrame de ranking que já está na tela (assim o mapa segue filtros e pesos sem duplicar a regra do ranking, AGENTS.md regra 8). A etapa `gold / malha_municipio` registra `linhas_inseridas` e `linhas_atualizadas` (as duas 0 numa execução sem mudança) e, se alguma linha saiu, `detalhe` = `<n> removida(s): sem geometria na silver`. Tamanho medido (2026-12-09, malha completa): JSON bruto 3,6 MB; na bronze, ~1,5 MB (o Postgres comprime o `jsonb` grande em TOAST); silver e gold, ~4,7 MB cada (geometrias por município, sem compressão); **~11 MB no total por carga**, cerca de 2% do limite de 500 MB. Cada versão nova da malha acrescenta ~1,5 MB à bronze.
 
 **`gold.resumo_ia`** — resumo em linguagem natural por IA, um por recorte (PRD R15; `00_ddl/14_resumo_ia.sql`). Detalhes de geração e validação em §11.1
 | Coluna | Tipo | Nota |
@@ -659,7 +659,7 @@ Arquivo do fato macro: `12_fato_indicador_macro.sql` (itens 1, 3, 4 e 6 a 10, nu
 
 ## 5. Regras de transformação: silver → gold
 
-Arquivos em `src/transformacao/sql/20_gold/`, todos na **mesma transação** (`TRUNCATE` + `INSERT`).
+Arquivos em `src/transformacao/sql/20_gold/`, todos na **mesma transação** (`TRUNCATE` + `INSERT`; a malha, `06_malha_municipio.sql`, é sincronizada, §3.4).
 
 ### 5.1 População
 - `populacao` = valor de `indicador = 'populacao_estimada'` no **maior ano disponível** (hoje 2026).

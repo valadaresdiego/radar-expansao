@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS silver.dim_malha_municipio (
 );
 
 -- Gold: o que o mapa lê. Só municípios com geometria; nome, UF e região desnormalizados.
--- Reconstruída com TRUNCATE + INSERT (20_gold/06_malha_municipio.sql), sem FK para a silver (§3.4).
+-- Sincronizada com a silver, só nas linhas que mudam (20_gold/06_malha_municipio.sql, issue #93),
+-- sem FK para a silver (§3.4).
 CREATE TABLE IF NOT EXISTS gold.malha_municipio (
     municipio_id  char(7)     PRIMARY KEY,
     nome          text        NOT NULL,
