@@ -296,8 +296,102 @@ def test_silver_e_idempotente_e_so_atualiza_geometria_que_mudou(conn_teste, carr
     assert etapa(conn_teste, terceira, "silver", "dim_malha_municipio") == ("sucesso", 0, 1, 0)
 
     runner.executar_pasta(conn_teste, "20_gold", {}, prefixo="06_")
-    runner.executar_pasta(conn_teste, "20_gold", {}, prefixo="06_")  # reconstruída, sem duplicar
+    runner.executar_pasta(conn_teste, "20_gold", {}, prefixo="06_")  # sincronizada, sem duplicar
     assert conn_teste.execute("SELECT count(*) FROM gold.malha_municipio").fetchone()[0] == 38
+
+
+# --- gold sincronizada, sem regravar o que não mudou (issue #93) ---------------------------------
+
+
+def escritas_na_gold(conn) -> tuple[int, int, int, int]:
+    """Linhas inseridas, atualizadas e apagadas em gold.malha_municipio nesta transação, e o relfilenode.
+
+    O ``conn_teste`` roda tudo numa transação só, então ``xmin`` e ``now()`` não distinguem uma linha
+    regravada; os contadores da transação, sim. O relfilenode muda com ``TRUNCATE``.
+    """
+    return conn.execute(
+        "SELECT pg_stat_get_xact_tuples_inserted(o), pg_stat_get_xact_tuples_updated(o),"
+        "       pg_stat_get_xact_tuples_deleted(o), pg_relation_filenode(o)"
+        " FROM (SELECT 'gold.malha_municipio'::regclass::oid AS o) AS t"
+    ).fetchone()
+
+
+def rodar_silver_e_gold_da_malha(conn) -> object:
+    execucao_id = nova_execucao(conn)
+    params = {"execucao_id": execucao_id}
+    runner.executar_pasta(conn, "10_silver", params)
+    runner.executar_pasta(conn, "20_gold", params, prefixo="06_")
+    return execucao_id
+
+
+def detalhe_da_etapa(conn, execucao_id):
+    return conn.execute(
+        "SELECT detalhe FROM ops.execucao_etapa"
+        " WHERE execucao_id = %s AND camada = 'gold' AND tabela = 'malha_municipio'",
+        (execucao_id,),
+    ).fetchone()[0]
+
+
+def test_gold_sem_mudanca_na_silver_nao_regrava_a_malha(conn_teste, carregar_fixture):
+    """Execução do BCB: a malha não muda, então nenhuma linha da gold é escrita (nem TRUNCATE)."""
+    carregar_malha_e_transformar(conn_teste, carregar_fixture)
+    antes = escritas_na_gold(conn_teste)
+
+    execucao_id = rodar_silver_e_gold_da_malha(conn_teste)
+
+    assert escritas_na_gold(conn_teste) == antes
+    assert etapa(conn_teste, execucao_id, "gold", "malha_municipio") == ("sucesso", 0, 0, 0)
+    assert detalhe_da_etapa(conn_teste, execucao_id) is None
+    assert conn_teste.execute("SELECT count(*) FROM gold.malha_municipio").fetchone()[0] == 38
+
+
+def test_geometria_nova_na_silver_chega_a_gold_na_mesma_execucao(conn_teste, carregar_fixture):
+    primeira = carregar_malha_e_transformar(conn_teste, carregar_fixture)
+    payload = carregar_fixture("ibge_malhas_12_ac")
+    payload["features"][0]["geometry"]["coordinates"][0][0][0] += 0.5
+    municipio = payload["features"][0]["properties"]["codarea"]
+    gravar_malha(conn_teste, 12, payload, primeira)
+    inseridas, atualizadas, apagadas, filenode = escritas_na_gold(conn_teste)
+
+    execucao_id = rodar_silver_e_gold_da_malha(conn_teste)
+
+    assert escritas_na_gold(conn_teste) == (inseridas, atualizadas + 1, apagadas, filenode)
+    assert etapa(conn_teste, execucao_id, "gold", "malha_municipio") == ("sucesso", 0, 1, 0)
+    geometria = conn_teste.execute(
+        "SELECT geometria FROM gold.malha_municipio WHERE municipio_id = %s", (municipio,)
+    ).fetchone()[0]
+    assert geometria == payload["features"][0]["geometry"]
+
+
+def test_nome_novo_na_dimensao_chega_a_gold(conn_teste, carregar_fixture):
+    """A gold copia o nome do município: renomear na Localidades também atualiza a malha."""
+    carregar_malha_e_transformar(conn_teste, carregar_fixture)
+    localidades = carregar_fixture("ibge_localidades_br")
+    alvo = next(m for m in localidades if str(m["municipio-id"]) == "1200013")
+    alvo["municipio-nome"] = "Acrelândia do Teste"
+    gravar_localidades(conn_teste, localidades)
+
+    execucao_id = rodar_silver_e_gold_da_malha(conn_teste)
+
+    assert etapa(conn_teste, execucao_id, "gold", "malha_municipio") == ("sucesso", 0, 1, 0)
+    assert conn_teste.execute(
+        "SELECT nome FROM gold.malha_municipio WHERE municipio_id = '1200013'"
+    ).fetchone()[0] == "Acrelândia do Teste"
+
+
+def test_municipio_que_sai_da_silver_sai_da_gold(conn_teste, carregar_fixture):
+    """Mesmo estado final de uma reconstrução: o que não está mais na silver é apagado da gold."""
+    carregar_malha_e_transformar(conn_teste, carregar_fixture)
+    conn_teste.execute("DELETE FROM silver.dim_malha_municipio WHERE municipio_id = '1200013'")
+    execucao_id = nova_execucao(conn_teste)
+
+    runner.executar_pasta(conn_teste, "20_gold", {"execucao_id": execucao_id}, prefixo="06_")
+
+    assert conn_teste.execute(
+        "SELECT count(*) FROM gold.malha_municipio WHERE municipio_id = '1200013'"
+    ).fetchone()[0] == 0
+    assert etapa(conn_teste, execucao_id, "gold", "malha_municipio") == ("sucesso", 0, 0, 0)
+    assert detalhe_da_etapa(conn_teste, execucao_id) == "1 removida(s): sem geometria na silver"
 
 
 def test_bronze_vazia_deixa_a_gold_vazia(conn_teste, carregar_fixture):
