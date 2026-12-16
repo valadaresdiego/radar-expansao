@@ -246,15 +246,16 @@ def test_ops_aceita_execucao_valida_com_padroes(conn_teste):
         "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('cron', 'todas', 'full')",
         "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('manual', 'ipea', 'full')",
         "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('manual', 'todas', 'parcial')",
-        "INSERT INTO ops.execucao (gatilho, escopo, modo, status)"
-        " VALUES ('manual', 'todas', 'full', 'ok')",
+        (
+            "INSERT INTO ops.execucao (gatilho, escopo, modo, status)"
+            " VALUES ('manual', 'todas', 'full', 'ok')"
+        ),
     ],
 )
 def test_ops_execucao_recusa_dominio_invalido(conn_teste, insert):
     runner.executar_pasta(conn_teste, runner.PASTA_DDL)
-    with pytest.raises(psycopg.errors.CheckViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(insert)
+    with pytest.raises(psycopg.errors.CheckViolation), conn_teste.transaction():
+        conn_teste.execute(insert)
 
 
 @pytest.mark.integracao
@@ -264,13 +265,12 @@ def test_ops_etapa_recusa_camada_invalida(conn_teste):
         "INSERT INTO ops.execucao (gatilho, escopo, modo) VALUES ('agenda', 'bcb', 'incremental')"
         " RETURNING execucao_id"
     ).fetchone()[0]
-    with pytest.raises(psycopg.errors.CheckViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
-                " VALUES (%s, 'ops', 'x', 'sucesso')",
-                (execucao_id,),
-            )
+    with pytest.raises(psycopg.errors.CheckViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+            " VALUES (%s, 'ops', 'x', 'sucesso')",
+            (execucao_id,),
+        )
 
 
 @pytest.mark.integracao

@@ -715,8 +715,10 @@ def registrar_resultado(
 ) -> None:
     """Etapa ``gold / resumo_ia`` e checagem não bloqueante ``resumo_ia_numeros`` em ``ops`` (spec.md §11.1)."""
     partes = [
-        f"{resultado.gerados} gerado(s), {resultado.inalterados} inalterado(s) (hash igual), "
-        f"{resultado.sem_elegiveis} sem elegíveis; modelo {modelo}, prompt v{prompt_versao}"
+        (
+            f"{resultado.gerados} gerado(s), {resultado.inalterados} inalterado(s) (hash igual), "
+            f"{resultado.sem_elegiveis} sem elegíveis; modelo {modelo}, prompt v{prompt_versao}"
+        )
     ]
     if resultado.falhas_api:
         partes.append("falha da API: " + "; ".join(f"{r} ({m})" for r, m in resultado.falhas_api.items()))
@@ -777,7 +779,7 @@ def executar(conn: psycopg.Connection, execucao_id, *, sessao: requests.Session 
         # transação de quem chama, e o registro da falha em ops logo abaixo ainda funciona.
         with conn.transaction():
             resultado = gerar_resumos(conn, chave, modelo=modelo, prompt=prompt, sessao=sessao)
-    except Exception as erro:  # a IA é complemento: nada aqui derruba o pipeline
+    except Exception as erro:  # noqa: BLE001  a IA é complemento: nada aqui derruba o pipeline
         log.error("Resumo por IA falhou: %s: %s", type(erro).__name__, erro)
         try:
             db.registrar_etapa(

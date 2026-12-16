@@ -10,7 +10,6 @@ from contextlib import contextmanager
 
 import pandas as pd
 import pytest
-import responses
 import streamlit as st
 from psycopg.types.json import Jsonb
 from psycopg.types.numeric import FloatLoader
@@ -426,17 +425,15 @@ def test_radar_app_le_a_gold_da_malha(conn_teste, carregar_fixture):
 def test_radar_app_nao_le_bronze_nem_silver_da_malha(conn_teste, tabela):
     import psycopg
 
-    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
-        with como_radar_app(conn_teste):
-            conn_teste.execute(f"SELECT 1 FROM {tabela} LIMIT 1")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"), como_radar_app(conn_teste):
+        conn_teste.execute(f"SELECT 1 FROM {tabela} LIMIT 1")
 
 
 def test_radar_app_nao_escreve_na_gold_da_malha(conn_teste):
     import psycopg
 
-    with pytest.raises(psycopg.errors.InsufficientPrivilege):
-        with como_radar_app(conn_teste):
-            conn_teste.execute("DELETE FROM gold.malha_municipio")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), como_radar_app(conn_teste):
+        conn_teste.execute("DELETE FROM gold.malha_municipio")
 
 
 # --- dados.ler_malha ----------------------------------------------------------------------------

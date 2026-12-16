@@ -8,7 +8,6 @@ import pytest
 
 from src.transformacao import runner
 
-
 pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 
 
@@ -195,49 +194,44 @@ def test_data_referencia_e_gerada_e_valor_aceita_null(conn_teste):
     assert str(data_ref) == "2024-01-01"
     assert valor is None
     assert atualizado is not None
-    with pytest.raises(psycopg.errors.GeneratedAlways):
-        with conn_teste.transaction():
-            conn_teste.execute("UPDATE silver.fato_indicador_municipal SET data_referencia = '2024-02-01'")
+    with pytest.raises(psycopg.errors.GeneratedAlways), conn_teste.transaction():
+        conn_teste.execute("UPDATE silver.fato_indicador_municipal SET data_referencia = '2024-02-01'")
 
 
 def test_fk_impede_fato_com_municipio_inexistente(conn_teste):
     preparar_municipio(conn_teste)
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
-                " VALUES ('9999999', 2024, 'pib', 1)"
-            )
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
+            " VALUES ('9999999', 2024, 'pib', 1)"
+        )
 
 
 def test_fk_impede_ano_fora_do_calendario_e_indicador_inexistente(conn_teste):
     preparar_municipio(conn_teste)
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):  # 2023 não está no calendário do teste
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
-                " VALUES ('3100104', 2023, 'pib', 1)"
-            )
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
-                " VALUES ('3100104', 2024, 'nao_existe', 1)"
-            )
-    with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO silver.fato_indicador_macro (indicador, data, valor) VALUES ('dolar', '2030-01-01', 5)"
-            )
+    # 2023 não está no calendário do teste
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
+            " VALUES ('3100104', 2023, 'pib', 1)"
+        )
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO silver.fato_indicador_municipal (municipio_id, ano, indicador, valor)"
+            " VALUES ('3100104', 2024, 'nao_existe', 1)"
+        )
+    with pytest.raises(psycopg.errors.ForeignKeyViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO silver.fato_indicador_macro (indicador, data, valor) VALUES ('dolar', '2030-01-01', 5)"
+        )
 
 
 @pytest.mark.parametrize("coluna, valor", [("periodicidade", "semanal"), ("escopo", "regional"), ("fonte", "IPEA")])
 def test_dim_indicador_recusa_dominio_invalido(conn_teste, coluna, valor):
     campos = {"periodicidade": "anual", "escopo": "macro", "fonte": "BCB", coluna: valor}
-    with pytest.raises(psycopg.errors.CheckViolation):
-        with conn_teste.transaction():
-            conn_teste.execute(
-                "INSERT INTO silver.dim_indicador (indicador, nome, unidade, periodicidade, escopo, fonte)"
-                " VALUES ('x', 'x', 'x', %(periodicidade)s, %(escopo)s, %(fonte)s)",
-                campos,
-            )
+    with pytest.raises(psycopg.errors.CheckViolation), conn_teste.transaction():
+        conn_teste.execute(
+            "INSERT INTO silver.dim_indicador (indicador, nome, unidade, periodicidade, escopo, fonte)"
+            " VALUES ('x', 'x', 'x', %(periodicidade)s, %(escopo)s, %(fonte)s)",
+            campos,
+        )

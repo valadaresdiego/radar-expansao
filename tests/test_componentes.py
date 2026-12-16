@@ -5,7 +5,7 @@ frescor, estado dos filtros e a página principal renderizada com ``AppTest`` (d
 """
 
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -19,7 +19,7 @@ from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
-AGORA = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+AGORA = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -83,7 +83,7 @@ def test_formatar_moeda():
 def test_formatar_data_e_data_hora_em_brasilia():
     assert c.formatar_data(date(2026, 12, 3)) == "03/12/2026"
     # 02:30 UTC de 04/12 = 23:30 de 03/12 em Brasília (UTC−3)
-    instante = datetime(2026, 12, 4, 2, 30, tzinfo=timezone.utc)
+    instante = datetime(2026, 12, 4, 2, 30, tzinfo=UTC)
     assert c.formatar_data_hora(instante) == "03/12/2026 às 23:30"
     assert c.formatar_data(instante) == "03/12/2026"
     assert c.formatar_data_hora(pd.Timestamp(instante)) == "03/12/2026 às 23:30"
@@ -288,7 +288,7 @@ def test_conversao_widget_ida_e_volta():
 @pytest.fixture
 def app_falso(monkeypatch):
     """``dados.executar_consulta`` devolve dados fixos; ``main.py`` roda de verdade, sem banco."""
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)  # o banner compara com o relógio real
+    ontem = datetime.now(UTC) - timedelta(days=1)  # o banner compara com o relógio real
     estado = {"frescor": frescor(ontem, "sucesso", ontem)}
 
     def executar(sql, params=None):
@@ -354,7 +354,7 @@ def test_trocar_regiao_restringe_ufs_e_mantem_estado(app_falso):
 
 
 def test_banner_alerta_com_dados_velhos_e_falha(app_falso):
-    agora = datetime.now(timezone.utc)
+    agora = datetime.now(UTC)
     app_falso["frescor"] = frescor(agora - timedelta(days=30), "falha", agora - timedelta(days=1))
     app = rodar_main()
     assert len(app.warning) == 2

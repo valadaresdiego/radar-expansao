@@ -5,12 +5,13 @@ fica em ``src/app/dados.py``. Mostra qualquer checagem gravada em ``ops.checagem
 lista fixa de nomes.
 """
 
+import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 import json
 import logging
 
 import pandas as pd
 import psycopg
-import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
 import streamlit as st
 
 from src.app import componentes, dados

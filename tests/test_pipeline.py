@@ -427,8 +427,10 @@ def test_checagem_nao_bloqueante_da_gold_nao_desfaz(conn_teste, mock_http, pasta
         "SELECT 'x' AS checagem, true AS passou, true AS bloqueante, 'd' AS detalhe;",  # ordem errada
         "SELECT 'x' AS checagem, true AS bloqueante, true AS passou;",  # falta detalhe
         "SELECT 'x' AS checagem, true AS bloqueante, NULL::boolean AS passou, 'd' AS detalhe;",
-        "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
-        " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'x', 'sucesso');",  # não é SELECT
+        (
+            "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+            " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'x', 'sucesso');"
+        ),  # não é SELECT
     ],
 )
 def test_checagem_gold_fora_do_contrato_vira_falha(

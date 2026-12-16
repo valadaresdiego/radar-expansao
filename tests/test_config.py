@@ -148,7 +148,7 @@ def test_db_url_app_tem_precedencia(recarregar):
 def test_db_url_app_ausente_sem_fallback_gera_erro(recarregar):
     cfg = recarregar()
     with pytest.raises(cfg.ErroConfiguracao, match="SUPABASE_DB_URL_APP"):
-        cfg.SUPABASE_DB_URL_APP
+        _ = cfg.SUPABASE_DB_URL_APP
 
 
 def test_le_st_secrets_quando_variavel_ausente(recarregar, monkeypatch):
@@ -173,10 +173,10 @@ def test_st_secrets_sem_arquivo_cai_no_padrao(recarregar, monkeypatch):
     cfg = recarregar()
     assert cfg.HTTP_TIMEOUT == 120
     with pytest.raises(cfg.ErroConfiguracao, match="SUPABASE_DB_URL"):
-        cfg.SUPABASE_DB_URL
+        _ = cfg.SUPABASE_DB_URL
 
 
 def test_atributo_inexistente_gera_attribute_error(recarregar):
     cfg = recarregar()
     with pytest.raises(AttributeError):
-        cfg.NAO_EXISTE
+        _ = cfg.NAO_EXISTE

@@ -75,9 +75,8 @@ def conn_teste(banco_teste):
     O runner aninha como savepoint. Nenhum teste precisa de DROP/TRUNCATE. Cada comando tem o teto
     ``TEMPO_MAXIMO_COMANDO`` (issue #106).
     """
-    with conectar_teste(banco_teste) as conn:
-        with conn.transaction(force_rollback=True):
-            yield conn
+    with conectar_teste(banco_teste) as conn, conn.transaction(force_rollback=True):
+        yield conn
 
 
 @pytest.fixture(scope="module")

@@ -1,4 +1,5 @@
 import raiz  # noqa: F401  (põe a raiz do repositório no sys.path; ver src/app/raiz.py)
+
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st

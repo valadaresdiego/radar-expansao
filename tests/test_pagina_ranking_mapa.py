@@ -6,7 +6,8 @@ A malha é feita de quadrados sintéticos (um por município); a malha real é t
 
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -78,7 +79,7 @@ def limpar_cache():
 
 @pytest.fixture
 def banco_falso(monkeypatch):
-    ontem = datetime.now(timezone.utc) - timedelta(days=1)
+    ontem = datetime.now(UTC) - timedelta(days=1)
     estado = {"ranking": fabricar_ranking(NO_RANKING), "malha": fabricar_malha(), "chamadas_malha": []}
 
     def executar(sql, params=None):
@@ -221,7 +222,7 @@ def test_todos_fora_do_ranking_ficam_cinza(banco_falso):
 
 def area_com_sinal(anel) -> float:
     """Fórmula do laço em (lon, lat): > 0 anti-horário, < 0 horário."""
-    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(anel, anel[1:])) / 2
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in pairwise(anel)) / 2
 
 
 def aneis(geometria: dict) -> list[list]:

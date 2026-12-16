@@ -20,9 +20,8 @@ gold.pesos_ranking). Pesos do seed: 0,30 / 0,30 / 0,25 / 0,15. Valores conferido
 - DF: Brasília (2,9 milhões), fora da faixa → recorte DF vazio.
 """
 
-from decimal import Decimal
-
 import json
+from decimal import Decimal
 
 import psycopg
 import pytest
