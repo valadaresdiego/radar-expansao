@@ -6,6 +6,7 @@ streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas
 pandas
 plotly
 
-# Testes
+# Testes e lint
 pytest
 responses
+ruff==0.16.2  # a mesma versão do required-version do ruff.toml (issue #79)

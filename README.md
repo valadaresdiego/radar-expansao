@@ -176,6 +176,7 @@ pytest -rs                         # TEST_DB_URL vem do .env (modelo em .env.exa
 docker compose down                # apaga o banco de teste
 ```
 
+- **Lint:** `python -m ruff check src tests` tem de sair com 0 erros. A versão do ruff e as regras ficam no `ruff.toml`.
 - **Unitários:** `pytest -m "not integracao"` roda só eles, sem banco.
 - **Integração:** os testes de SQL rodam contra `TEST_DB_URL`, cada um numa transação desfeita no fim. Nada fica no banco.
 - **Sem `TEST_DB_URL`, ou com o banco fora do ar:** os testes de integração viram `skipped`, com o motivo.

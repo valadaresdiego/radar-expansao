@@ -1,0 +1,19 @@
+# Configuração do ruff (issue #79). `python -m ruff check src tests` tem de sair com 0 erros.
+# Regras: as padrão da versão fixada em required-version, que é a mesma do requirements.txt. Com a versão
+# fixa, todo mundo e o CI rodam o mesmo conjunto (para ver a lista: python -m ruff check --show-settings).
+# Subir a versão = trocar os dois números juntos e corrigir o que a versão nova passar a acusar.
+required-version = "==0.16.2"
+target-version = "py312"  # o Python dos workflows e do Streamlit Cloud (spec.md §9)
+line-length = 120
+
+[lint.isort]
+# main.py e as páginas do app começam com `import raiz`, que põe a raiz do repositório no sys.path antes
+# de `from src.app import ...` (src/app/raiz.py). Seção própria, antes da biblioteca padrão.
+section-order = ["future", "raiz", "standard-library", "third-party", "first-party", "local-folder"]
+
+[lint.isort.sections]
+raiz = ["raiz"]
+
+[lint.per-file-ignores]
+# Datas das fixtures (dd/mm/aaaa) são datas, não instantes: strptime sem fuso é o certo aqui.
+"tests/**" = ["DTZ007"]
