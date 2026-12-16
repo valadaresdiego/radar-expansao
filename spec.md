@@ -877,6 +877,7 @@ Comportamentos:
 | Agendamento | GitHub Actions (cron) |
 | Testes | `pytest` |
 | Config | `python-dotenv` |
+| Dependências | Dois arquivos (issue #81): `requirements-pipeline.txt` tem só o que o pipeline importa (`requests`, `psycopg[binary]`, `python-dotenv`) e é o que os workflows instalam (§9.4); `requirements.txt` inclui esse arquivo com `-r` e soma o app (`streamlit`, `pandas`, `plotly`) e os testes (`pytest`, `responses`). O Streamlit Community Cloud instala o `requirements.txt` (§9.5). Biblioteca nova usada fora de `src/app/` vai no `requirements-pipeline.txt`; o pipeline não pode importar `streamlit`, `pandas` nem `plotly` |
 | Gestão de tarefas | GitHub Issues no repositório do projeto; commits citam a issue (`Refs #N` / `Closes #N`) |
 
 ### 9.2 Estrutura do repositório
@@ -921,7 +922,8 @@ radar-expansao/
 │   └── resumo_ranking.md       # prompt do resumo por IA, com `versao: N` no cabeçalho (§11.1)
 ├── compose.yaml                # Postgres local descartável para os testes (TEST_DB_URL)
 ├── pytest.ini                  # pythonpath = . e testpaths = tests
-├── requirements.txt
+├── requirements.txt            # app + testes; inclui o requirements-pipeline.txt (§9.1)
+├── requirements-pipeline.txt   # só o pipeline: o que bcb.yml e ibge.yml instalam
 └── .env.example
 ```
 
@@ -930,7 +932,7 @@ radar-expansao/
 # 1. Ambiente
 python -m venv .venv
 .venv\Scripts\activate            # Windows  (Linux/macOS: source .venv/bin/activate)
-pip install -r requirements.txt
+pip install -r requirements.txt   # tudo: pipeline, app e testes (só o pipeline: requirements-pipeline.txt)
 
 # 2. Configuração
 cp .env.example .env              # preencher SUPABASE_DB_URL (string do pooler, modo session)
@@ -953,8 +955,8 @@ docker compose down               # apaga o banco de teste
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `GROQ_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
-3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam dependências (Python 3.12, cache de pip) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
-   - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v4.4.0`). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
+3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
+   - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v7.0.1`), em versões que rodam no Node 24 (issue #121). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
@@ -966,12 +968,12 @@ docker compose down               # apaga o banco de teste
    - **Para testar:** inatividade, `gh workflow run avisos.yml -f dias=0`; falha, disparar `bcb.yml` numa branch descartável em que o pipeline termina com `exit 1` antes de tocar no banco.
 
 ### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
-1. Em https://share.streamlit.io, criar o app apontando para o repositório no GitHub, branch `main`, arquivo principal `src/app/main.py`, Python 3.12. As dependências saem do `requirements.txt` da raiz.
+1. Em https://share.streamlit.io, criar o app apontando para o repositório no GitHub, branch `main`, arquivo principal `src/app/main.py`, Python 3.12. As dependências saem do `requirements.txt` da raiz, que inclui o `requirements-pipeline.txt` com `-r` (§9.1).
 2. Em *App settings → Secrets*, colar `SUPABASE_DB_URL_APP` (role somente leitura `radar_app`, §13.2), no formato TOML: `SUPABASE_DB_URL_APP = "postgresql://..."`. O `src/config.py` lê primeiro as variáveis de ambiente e, se não achar, `st.secrets`.
 3. A conexão usa o mesmo **pooler em modo session (IPv4)** do §9.4.
 4. O app é **público** (exigência do desafio). Por isso ele só tem a role `radar_app`, sem acesso a `bronze` e `silver`, e nunca a `SUPABASE_DB_URL` do pipeline.
 5. O link público vai no topo do `README.md` e no material de entrega.
-6. O deploy é contínuo: todo push na `main` republica o app. **A troca dos módulos importados pode falhar** (issue #108): em 09/12/2026 o app rodou a página nova com o `src/app/componentes.py` antigo e quebrou com `AttributeError`. Depois de todo merge que mexa em `src/app/`, `src/config.py`, `src/db.py` ou `requirements.txt`:
+6. O deploy é contínuo: todo push na `main` republica o app. **A troca dos módulos importados pode falhar** (issue #108): em 09/12/2026 o app rodou a página nova com o `src/app/componentes.py` antigo e quebrou com `AttributeError`. Depois de todo merge que mexa em `src/app/`, `src/config.py`, `src/db.py`, `requirements.txt` ou `requirements-pipeline.txt`:
    1. Abrir o link público e conferir as 7 páginas do menu.
    2. Se alguma mostrar `AttributeError` ou `ImportError` de um módulo de `src/`, apagar o app em https://share.streamlit.io e recriá-lo com a mesma URL, como nos itens 1 e 2 desta seção (o secret precisa ser colado de novo). **Reboot app não resolveu** em 09/12.
 
