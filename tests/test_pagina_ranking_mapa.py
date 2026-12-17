@@ -17,8 +17,9 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from src.app import componentes as c
 from src.app import dados
+from src.app.formatacao import formatar_numero
+from src.app.mapa import orientar_geometria_d3
 
 RAIZ = Path(__file__).resolve().parents[1]
 PASTA_APP = RAIZ / "src" / "app"
@@ -159,8 +160,8 @@ def test_hover_com_nome_posicao_e_nota_em_pt_br(banco_falso):
     figura = mapa(rodar())
     colorida = next(t for t in figura.data if t.name == "Nota final")
     primeiro = colorida.customdata[0]
-    assert list(primeiro) == ["Cidade 1", "MG", "1º", c.formatar_numero(90.25, 1)]
-    assert c.formatar_numero(90.25, 1) in ("90,3", "90,2")  # vírgula decimal
+    assert list(primeiro) == ["Cidade 1", "MG", "1º", formatar_numero(90.25, 1)]
+    assert formatar_numero(90.25, 1) in ("90,3", "90,2")  # vírgula decimal
     assert "Posição" in colorida.hovertemplate and "Nota final" in colorida.hovertemplate
     cinza = next(t for t in figura.data if t.name == "Fora do ranking")
     assert list(cinza.customdata[0]) == ["Pequena", "MG"] and "Fora do ranking" in cinza.hovertemplate
@@ -245,7 +246,7 @@ def test_malha_real_do_ibge_vem_anti_horaria_e_sai_horaria():
     geometrias = [f["geometry"] for f in malha["features"]]
     assert all(area_com_sinal(p[0]) > 0 for g in geometrias for p in aneis(g))  # premissa da issue
     for geometria in geometrias:
-        orientada = c.orientar_geometria_d3(geometria)
+        orientada = orientar_geometria_d3(geometria)
         assert_convencao_d3(orientada)
         assert orientada["type"] == geometria["type"]
 
@@ -253,9 +254,9 @@ def test_malha_real_do_ibge_vem_anti_horaria_e_sai_horaria():
 def test_orientacao_e_idempotente_e_nao_altera_a_entrada():
     original = quadrado(0)  # anti-horário
     copia = json.loads(json.dumps(original))
-    uma_vez = c.orientar_geometria_d3(original)
+    uma_vez = orientar_geometria_d3(original)
     assert original == copia  # a geometria em cache não é alterada
-    assert c.orientar_geometria_d3(uma_vez) == uma_vez
+    assert orientar_geometria_d3(uma_vez) == uma_vez
     assert sorted(map(tuple, uma_vez["coordinates"][0])) == sorted(map(tuple, original["coordinates"][0]))
 
 
@@ -264,7 +265,7 @@ def test_buraco_e_multipolygon_seguem_a_convencao_do_d3():
     buraco = [[1.0, 1.0], [1.0, 2.0], [2.0, 2.0], [2.0, 1.0], [1.0, 1.0]]  # horário
     ilha = [[10.0, 0.0], [10.0, 1.0], [11.0, 1.0], [11.0, 0.0], [10.0, 0.0]]  # já horário
     multi = {"type": "MultiPolygon", "coordinates": [[externo, buraco], [ilha]]}
-    orientada = c.orientar_geometria_d3(multi)
+    orientada = orientar_geometria_d3(multi)
     assert_convencao_d3(orientada)
     assert orientada["coordinates"][1][0] == ilha  # o que já está certo não muda
 

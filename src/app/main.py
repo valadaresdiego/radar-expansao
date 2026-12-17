@@ -18,7 +18,7 @@ from src.app import recarga
 
 recarga.descartar_modulos_antigos()  # antes dos módulos que podem estar antigos depois de um deploy (issue #158)
 
-from src.app import componentes, dados
+from src.app import componentes, dados, formatacao
 from src.criterios import CRITERIOS, identificar_criterio_principal
 
 TOP_N = 5
@@ -57,9 +57,9 @@ def montar_motivo(linha: pd.Series) -> str:
     cidade e o indicador que puxou a nota, em linguagem simples (issue #83)."""
     chave = identificar_criterio_principal(linha)
     if chave is None:
-        return componentes.TRACO
+        return formatacao.TRACO
     criterio = CRITERIOS[chave]
-    nota = componentes.formatar_numero(linha.get(criterio.coluna_nota), 0)
+    nota = formatacao.formatar_numero(linha.get(criterio.coluna_nota), 0)
     return f"Destaque: {criterio.nome.lower()} ({criterio.indicador_curto}, nota {nota} de 100)"
 
 
@@ -68,7 +68,7 @@ def montar_resumo_sinais(sinais: pd.DataFrame) -> str:
     partes = []
     for _, sinal in sinais.iterrows():
         titulo = componentes.TITULOS_SINAL.get(sinal["indicador"], sinal["indicador"])
-        rotulo = componentes.ROTULOS_SINAL.get(None if componentes.eh_ausente(sinal["sinal"]) else sinal["sinal"])
+        rotulo = componentes.ROTULOS_SINAL.get(None if formatacao.eh_ausente(sinal["sinal"]) else sinal["sinal"])
         partes.append(f"{titulo}: {rotulo}")
     return " · ".join(partes)
 
@@ -83,8 +83,8 @@ def renderizar_veredito() -> None:
     st.caption("Momento para expandir?")
     st.markdown(f"## :{cor}[{veredito['veredito']}]")
     st.write(
-        f"Sinais: {componentes.formatar_numero(veredito['favoraveis'])} favorável(is) e "
-        f"{componentes.formatar_numero(veredito['desfavoraveis'])} desfavorável(is) de 3. "
+        f"Sinais: {formatacao.formatar_numero(veredito['favoraveis'])} favorável(is) e "
+        f"{formatacao.formatar_numero(veredito['desfavoraveis'])} desfavorável(is) de 3. "
         f"{montar_resumo_sinais(termometro.sinais)}."
     )
 
@@ -104,7 +104,7 @@ def renderizar_resumo_ia(filtros: componentes.Filtros, ranking: pd.DataFrame) ->
         return
     with st.container(border=True):
         st.markdown(resumo["texto"].replace("$", r"\$"))  # "$" abriria uma fórmula (LaTeX) no Markdown
-        gerado_em = componentes.formatar_data_hora(resumo["gerado_em"])
+        gerado_em = formatacao.formatar_data_hora(resumo["gerado_em"])
         st.caption(f":violet-badge[:material/auto_awesome: Gerado por IA] em {gerado_em}")
 
 
@@ -113,7 +113,7 @@ def renderizar_pesos() -> None:
     if pesos.empty:
         return
     partes = [
-        f"{CRITERIOS[linha.criterio].nome} {componentes.formatar_peso(linha.peso)}"
+        f"{CRITERIOS[linha.criterio].nome} {formatacao.formatar_peso(linha.peso)}"
         for linha in pesos.itertuples()
         if linha.criterio in CRITERIOS
     ]
@@ -123,7 +123,7 @@ def renderizar_pesos() -> None:
 def renderizar_top(filtros: componentes.Filtros) -> None:
     regioes = componentes.listar_regioes(dados.ler_recortes())
     recorte = descrever_recorte(filtros, regioes)
-    faixa = componentes.formatar_faixa_populacao(filtros.pop_min, filtros.pop_max)
+    faixa = formatacao.formatar_faixa_populacao(filtros.pop_min, filtros.pop_max)
     st.subheader(f"Cidades para priorizar: {recorte}")
     st.caption(f"{faixa}.")
 
@@ -136,10 +136,10 @@ def renderizar_top(filtros: componentes.Filtros) -> None:
     for _, linha in ranking.head(TOP_N).iterrows():
         with st.container(border=True):
             c_pos, c_nome, c_nota, c_motivo = st.columns([1, 4, 2, 6], vertical_alignment="center")
-            c_pos.markdown(f"### {componentes.formatar_numero(linha['posicao'])}º")
+            c_pos.markdown(f"### {formatacao.formatar_numero(linha['posicao'])}º")
             c_nome.markdown(f"**{linha['nome']}** ({linha['uf_sigla']})")
-            c_nome.caption(f"{componentes.formatar_numero(linha['populacao'])} habitantes")
-            c_nota.metric("Nota final", componentes.formatar_numero(linha["score"], 1))
+            c_nome.caption(f"{formatacao.formatar_numero(linha['populacao'])} habitantes")
+            c_nota.metric("Nota final", formatacao.formatar_numero(linha["score"], 1))
             c_motivo.write(montar_motivo(linha))
     renderizar_pesos()
 
