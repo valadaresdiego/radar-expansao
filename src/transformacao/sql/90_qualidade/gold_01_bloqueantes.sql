@@ -11,8 +11,8 @@
 --                               da faixa ou sem dados_suficientes. Recorte sem elegível (DF) passa.
 --   termometro_completo         exatamente 3 sinais e 1 veredito
 --
--- A faixa padrão vem dos DEFAULTs de gold.fn_ranking (pg_get_expr), para não repetir os números aqui.
--- Falta de dado que a checagem inspeciona (sem pesos) reprova; "nada ruim presente" passa numa tabela vazia.
+-- A faixa padrão vem de gold.faixa_ranking, a mesma de gold.fn_ranking.
+-- Falta de dado que a checagem inspeciona (sem pesos, sem faixa) reprova; "nada ruim presente" passa numa tabela vazia.
 
 WITH pesos AS (
     SELECT vertical, count(*) AS criterios, sum(peso) AS soma
@@ -27,12 +27,8 @@ contrib_divergente AS (
        OR abs(contrib_populacao + contrib_pib_pc + contrib_cresc_pop + contrib_dinamismo - score) > 0.01
        OR (contrib_populacao + contrib_pib_pc + contrib_cresc_pop + contrib_dinamismo) IS NULL
 ),
-faixa AS (  -- DEFAULTs de fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text, NULL::jsonb'
-    SELECT split_part(d, ', ', 3)::int AS pop_min,
-           split_part(d, ', ', 4)::int AS pop_max
-    FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
-          FROM pg_proc
-          WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure) AS f
+faixa AS (  -- a vertical é o DEFAULT de fn_ranking, com que 20_gold/02_ranking_expansao.sql a chama
+    SELECT pop_min, pop_max FROM gold.faixa_ranking WHERE vertical = 'academia'
 ),
 recortes (recorte_tipo, recorte, uf_sigla, regiao_sigla) AS (
     SELECT 'brasil', 'BR', NULL::text, NULL::text
@@ -83,6 +79,8 @@ problemas_recorte AS (
     SELECT 'recorte fora dos esperados', item FROM recorte_desconhecido
     UNION ALL
     SELECT 'município fora do recorte, da faixa ou sem dados', item FROM linha_inelegivel
+    UNION ALL
+    SELECT 'faixa padrão ausente em gold.faixa_ranking', 'academia' WHERE NOT EXISTS (SELECT 1 FROM faixa)
 ),
 termometro AS (
     SELECT (SELECT count(*) FROM gold.termometro_sinal)    AS sinais,

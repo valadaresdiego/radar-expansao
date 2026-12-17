@@ -8,7 +8,7 @@
 5. DDL idempotente (`IF NOT EXISTS`, `CREATE OR REPLACE`); silver por upsert; gold reconstruída dentro de uma transação (`spec.md` §1.3).
 6. Toda chamada HTTP passa por `src/ingestao/http.py` (retry, timeout, try/except).
 7. Valor ausente da fonte vira `NULL`.
-8. A regra do ranking vive só em `gold.fn_ranking`; os pesos vêm de `gold.pesos_ranking`.
+8. A regra do ranking vive só em `gold.fn_ranking`; os pesos vêm de `gold.pesos_ranking` e a faixa de população padrão, de `gold.faixa_ranking`.
 9. Testes rodam sem rede: `responses` + fixtures reais em `tests/fixtures/`. Ao relatar testes, cole a saída literal do `pytest`; se não rodou, diga que não rodou.
 10. As tarefas do projeto ficam no GitHub Issues (`gh issue list`, `gh issue view <n>`). Trabalhe a partir da issue e vincule o commit a ela (ver Commits).
 11. Surgiu algum novo ajuste ou feature, registre como backlog nas issues do GitHub (`gh issue create`).

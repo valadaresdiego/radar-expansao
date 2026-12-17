@@ -335,8 +335,11 @@ def nova_execucao(conn, status, iniciado_em, finalizado_em=None, modo="increment
     ).fetchone()[0]
 
 
-def test_faixa_padrao_vem_da_assinatura_da_fn_ranking(gold_sintetica):
+def test_faixa_padrao_vem_da_tabela(gold_sintetica):
     assert dados.ler_faixa_padrao() == (100000, 500000)
+    gold_sintetica.execute("UPDATE gold.faixa_ranking SET pop_min = 50000 WHERE vertical = 'academia'")
+    st.cache_data.clear()
+    assert dados.ler_faixa_padrao() == (50000, 500000)
 
 
 def test_ranking_faixa_padrao(gold_sintetica):

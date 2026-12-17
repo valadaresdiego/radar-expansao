@@ -13,6 +13,7 @@ from src.transformacao import runner
 pytestmark = pytest.mark.integracao  # conn_teste vem do conftest (#4)
 
 ARQUIVO_SEED = runner.PASTA_SQL / runner.PASTA_DDL / "07_seed_pesos_ranking.sql"
+ARQUIVO_FAIXA = runner.PASTA_SQL / runner.PASTA_DDL / "07_faixa_ranking.sql"
 
 COLUNAS_GOLD = {
     "malha_municipio": {
@@ -47,6 +48,7 @@ COLUNAS_GOLD = {
         "fonte_pib": "text",
         "atualizado_em": "timestamp with time zone",
     },
+    "faixa_ranking": {"vertical": "text", "pop_min": "integer", "pop_max": "integer"},
     "pesos_ranking": {"vertical": "text", "criterio": "text", "peso": "numeric"},
     "ranking_expansao": {
         "recorte_tipo": "text",
@@ -139,6 +141,7 @@ PKS = {
     "malha_municipio": ["municipio_id"],
     "indicadores_municipio": ["municipio_id"],
     "serie_municipio": ["municipio_id", "ano"],
+    "faixa_ranking": ["vertical"],
     "pesos_ranking": ["vertical", "criterio"],
     "ranking_expansao": ["recorte_tipo", "recorte", "municipio_id"],
     "contexto_macro": ["mes"],
@@ -278,9 +281,19 @@ def test_seed_nao_sobrescreve_ajuste_feito_no_banco(conn_teste):
     assert conn_teste.execute("SELECT count(*) FROM gold.pesos_ranking").fetchone()[0] == 4
 
 
+def test_seed_da_faixa_e_ajuste_preservado(conn_teste):
+    ler = "SELECT vertical, pop_min, pop_max FROM gold.faixa_ranking"
+    assert conn_teste.execute(ler).fetchall() == [("academia", 100000, 500000)]
+    conn_teste.execute("UPDATE gold.faixa_ranking SET pop_max = 400000")
+    conn_teste.execute(ARQUIVO_FAIXA.read_text(encoding="utf-8"))
+    assert conn_teste.execute(ler).fetchall() == [("academia", 100000, 400000)]
+
+
 @pytest.mark.parametrize(
     "sql",
     [
+        "INSERT INTO gold.faixa_ranking VALUES ('x', 500000, 100000)",
+        "INSERT INTO gold.faixa_ranking VALUES ('x', -1, 100000)",
         "INSERT INTO gold.pesos_ranking VALUES ('academia', 'inexistente', 0.1)",
         "INSERT INTO gold.pesos_ranking VALUES ('x', 'populacao', 1.5)",
         "INSERT INTO gold.pesos_ranking VALUES ('x', 'populacao', -0.1)",

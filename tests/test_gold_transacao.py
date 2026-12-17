@@ -180,6 +180,16 @@ def test_municipio_inelegivel_e_recorte_desconhecido_reprovam(gold_montada):
     assert "município fora do recorte, da faixa ou sem dados: uf:MG/3100002, uf:XX/3100001" in detalhe
 
 
+def test_faixa_padrao_ausente_reprova(gold_montada):
+    """Sem a faixa, o ranking e a contagem de elegíveis dariam zero os dois: a checagem não pode passar por isso."""
+    conn, _ = gold_montada
+    conn.execute("DELETE FROM gold.faixa_ranking")
+    conn.execute("DELETE FROM gold.ranking_expansao")
+    checagem = rodar_checagens(conn)["ranking_recortes_elegiveis"]
+    assert not checagem.passou
+    assert "faixa padrão ausente em gold.faixa_ranking: academia" in checagem.detalhe
+
+
 def test_recorte_sem_elegiveis_passa(gold_montada):
     conn, _ = gold_montada
 
