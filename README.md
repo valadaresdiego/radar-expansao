@@ -11,7 +11,7 @@ O Radar de Expansão coleta dados oficiais e gratuitos do **IBGE** e do **Banco 
 
 Os dados passam por um Lakehouse em camadas (bronze, silver e gold) num Postgres do Supabase e se atualizam sozinhos pelo GitHub Actions.
 
-Projeto final da pós-graduação em Engenharia de Dados e IA. O enunciado está em [`Contexto.md`](Contexto.md), os requisitos em [`prd.md`](prd.md) e a especificação técnica em [`spec.md`](spec.md).
+Projeto final da pós-graduação em Engenharia de Dados e IA. O enunciado está em [`Contexto.md`](Contexto.md), os requisitos em [`prd.md`](prd.md) e a especificação técnica em [`spec.md`](spec.md). O roteiro de operação (workflows, deploy, avisos) está em [`docs/operacao.md`](docs/operacao.md).
 
 ## Perguntas de negócio → onde responder no dashboard
 
@@ -169,8 +169,8 @@ As variáveis de ambiente estão em [`.env.example`](.env.example) e no `spec.md
 **Deploy:**
 - O app publicado roda no Streamlit Community Cloud, com o arquivo `src/app/main.py`, Python 3.12 e só o secret `SUPABASE_DB_URL_APP` (role `radar_app`).
 - Os workflows usam os secrets `SUPABASE_DB_URL` e `GROQ_API_KEY` do GitHub e instalam só o `requirements-pipeline.txt`; o app instala o `requirements.txt`. Os dois têm versões fixas e são gerados a partir dos `.in` (`spec.md` §9.1).
-- Depois de um merge que mexe no app, o `conferir_app.yml` abre as 7 páginas do link público e avisa por issue se alguma falhar (`spec.md` §9.5).
-- Passo a passo no `spec.md` §9.4 e §9.5.
+- Depois de um merge que mexe no app, o `conferir_app.yml` abre as 7 páginas do link público e avisa por issue se alguma falhar.
+- Passo a passo em [`docs/operacao.md`](docs/operacao.md).
 
 ## Testes
 
@@ -205,6 +205,7 @@ radar-expansao/
 │   └── app/               # Streamlit: main.py (Início) e paginas/1_Ranking … 6_Status
 ├── tests/                 # pytest; fixtures/ com respostas reais das APIs
 ├── prompts/               # prompt versionado do resumo por IA
+├── docs/operacao.md       # roteiro de operação: workflows, deploy, avisos
 ├── Contexto.md            # enunciado do desafio
 ├── prd.md                 # requisitos do produto
 ├── spec.md                # especificação técnica
