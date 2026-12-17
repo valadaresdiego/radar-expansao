@@ -4,6 +4,8 @@ updates:
   # "uv" recompila os requirements*.txt a partir dos .in, com as opções do cabeçalho de cada arquivo.
   - package-ecosystem: uv
     directory: /
+    # Nos .in fica só o mínimo que o código exige; o PR muda as versões fixas dos .txt.
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
       day: tuesday
