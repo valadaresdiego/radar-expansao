@@ -1,0 +1,60 @@
+name: Conferir app publicado
+
+# Abre as 7 páginas do link público depois de um push que republica o app e uma vez por semana
+# (issue #138, spec §9.4 e §9.5). Se alguma falhar, o avisos.yml abre uma issue.
+# Sem secret nenhum: o app é público.
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/app/**
+      - src/config.py
+      - src/db.py
+      - requirements*.txt
+      # O próprio verificador: assim a mudança dele já é provada no merge.
+      - src/conferir_app.py
+      - .github/workflows/conferir_app.yml
+  schedule:
+    - cron: '37 12 * * 3'
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Raiz do app (um endereço que não existe força a falha, para testar o aviso)
+        type: string
+        default: https://expansion-radar.streamlit.app
+
+permissions:
+  contents: read
+
+# Sem concurrency: uma execução cancelada abriria uma issue falsa no avisos.yml.
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      URL_APP: ${{ inputs.url || 'https://expansion-radar.streamlit.app' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Instalar o navegador
+        # Fora dos requirements: o Streamlit Cloud instalaria o Playwright no app.
+        run: |
+          pip install playwright==1.66.0
+          python -m playwright install --with-deps --only-shell chromium
+
+      - name: Esperar o deploy
+        # O Streamlit Cloud não informa qual commit está no ar, então a espera é por tempo.
+        if: github.event_name == 'push'
+        run: sleep 300
+
+      - name: Conferir as páginas
+        run: python -m src.conferir_app --url "$URL_APP"

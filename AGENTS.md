@@ -38,8 +38,9 @@
 | `src/transformacao/sql/90_qualidade/` | Checagens gravadas em `ops.checagem_qualidade`. |
 | `src/app/` | Streamlit. Lê só `gold` (e `ops` na página Status). |
 | `src/pipeline.py`, `src/config.py`, `src/db.py` | CLI do pipeline, leitura do `.env`, conexão. |
+| `src/conferir_app.py` | Abre as páginas do app publicado num navegador headless; só o `conferir_app.yml` o roda. |
 | `src/resumo_ia.py` | Resumo por IA (R15): passo do pipeline depois da gold; único módulo que usa `GROQ_API_KEY`. |
-| `.github/workflows/` | `bcb.yml` e `ibge.yml` (cron); `avisos.yml` (abre issue de falha, execução parcial ou inatividade); `ci.yml` (lint e testes em todo PR, sem secrets). |
+| `.github/workflows/` | `bcb.yml` e `ibge.yml` (cron); `avisos.yml` (abre issue de falha, execução parcial ou inatividade); `ci.yml` (lint e testes em todo PR, sem secrets); `conferir_app.yml` (confere o app publicado depois do deploy). |
 | `tests/` | pytest; `tests/fixtures/` guarda respostas reais das APIs em JSON. |
 | `prompts/` | Prompts versionados. |
 

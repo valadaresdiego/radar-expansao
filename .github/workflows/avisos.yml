@@ -1,14 +1,14 @@
 name: Avisos
 
 # Abre uma issue quando algo passaria despercebido na aba Actions (spec §9.4):
-# 1. o Pipeline BCB ou o Pipeline IBGE terminou sem sucesso;
-# 2. um deles terminou verde, mas com a execução parcial (issue #120);
+# 1. o Pipeline BCB, o Pipeline IBGE ou a conferência do app publicado (issue #138) terminou sem sucesso;
+# 2. um dos pipelines terminou verde, mas com a execução parcial (issue #120);
 # 3. a main está há 45 dias sem commit (com 60, o GitHub desativa os workflows agendados).
 # Aviso repetido vira comentário na issue que ainda está aberta.
 on:
   # Nomes dos workflows (campo "name"), não dos arquivos. Roda sempre a versão deste arquivo na main.
   workflow_run:
-    workflows: [Pipeline BCB, Pipeline IBGE]
+    workflows: [Pipeline BCB, Pipeline IBGE, Conferir app publicado]
     types: [completed]
   schedule:
     - cron: '0 11 * * 1'
@@ -27,7 +27,7 @@ defaults:
 
 jobs:
   avisar:
-    # Roda em toda conclusão dos pipelines: falha avisa direto; sucesso só se a execução foi parcial.
+    # Roda em toda conclusão dos workflows observados: falha avisa direto; sucesso só se a execução foi parcial.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -98,7 +98,7 @@ jobs:
           A \`main\` está há **$dias dia(s)** sem commit. Com 60 dias sem atividade no repositório, o GitHub desativa os workflows agendados, e o Radar para de atualizar.
 
           - **Antes disso:** faça um commit na \`main\`.
-          - **Se já desativou:** em Actions, abra cada workflow e clique em Enable workflow (ou rode \`gh workflow enable bcb.yml\`, e o mesmo com \`ibge.yml\` e \`avisos.yml\`).
+          - **Se já desativou:** em Actions, abra cada workflow e clique em Enable workflow (ou rode \`gh workflow enable bcb.yml\`, e o mesmo com \`ibge.yml\`, \`conferir_app.yml\` e \`avisos.yml\`).
           FIM
 
       - name: Publicar o aviso
