@@ -76,6 +76,8 @@ psycopg==3.3.10
     # via -r requirements-pipeline.txt
 psycopg-binary==3.3.10 ; implementation_name != 'pypy'
     # via -r requirements-pipeline.txt
+psycopg-pool==3.3.4
+    # via -r requirements.in
 pyarrow==26.0.1
     # via streamlit
 pydeck==0.9.4
@@ -119,6 +121,7 @@ typing-extensions==4.16.0
     #   altair
     #   anyio
     #   psycopg
+    #   psycopg-pool
     #   referencing
     #   starlette
     #   streamlit

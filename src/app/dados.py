@@ -25,6 +25,7 @@ import pandas as pd
 import psycopg
 import streamlit as st
 from psycopg.types.numeric import FloatLoader
+from psycopg_pool import ConnectionPool
 
 from src import config, db
 from src.app.mapa import orientar_geometria_d3
@@ -33,6 +34,8 @@ log = logging.getLogger(__name__)
 
 TTL_CACHE_SEGUNDOS = 3600
 TIMEOUT_CONEXAO_SEGUNDOS = 10
+MAXIMO_CONEXOES = 4  # o app é de poucos acessos, e o pipeline usa o mesmo banco
+SEGUNDOS_CONEXAO_PARADA = 300
 LIMITE_EXECUCOES_PADRAO = 20
 VERTICAL_PADRAO = "academia"
 
@@ -52,17 +55,38 @@ class Termometro:
 # --- Conexão e execução -------------------------------------------------------------------
 
 
-def conectar_app() -> psycopg.Connection:
-    """Conexão do dashboard: ``SUPABASE_DB_URL_APP``, transações READ ONLY, ``numeric`` → ``float``."""
-    conn = db.conectar(config.ler_db_url_app(), connect_timeout=TIMEOUT_CONEXAO_SEGUNDOS)
+def configurar_conexao(conn: psycopg.Connection) -> None:
+    """Toda conexão do dashboard: transações READ ONLY e ``numeric`` → ``float``."""
     conn.read_only = True
     conn.adapters.register_loader("numeric", FloatLoader)
-    return conn
+
+
+@st.cache_resource(show_spinner=False)
+def abrir_pool() -> ConnectionPool:
+    """Conexões com ``SUPABASE_DB_URL_APP``, reusadas por todas as sessões (issue #150).
+
+    Cada conexão nova custa o handshake TLS com o pooler do Supabase; com o cache frio, a Início faz 8
+    consultas. O pool nasce vazio, abre conforme a necessidade e fecha o que fica parado, para não prender
+    vagas do plano gratuito. ``check`` testa a conexão antes de entregá-la: a que caiu é trocada por uma
+    nova sem erro na tela.
+    """
+    return ConnectionPool(
+        config.ler_db_url_app(),
+        kwargs={"connect_timeout": TIMEOUT_CONEXAO_SEGUNDOS},
+        configure=configurar_conexao,
+        check=ConnectionPool.check_connection,
+        min_size=0,
+        max_size=MAXIMO_CONEXOES,
+        max_idle=SEGUNDOS_CONEXAO_PARADA,
+        timeout=TIMEOUT_CONEXAO_SEGUNDOS,
+        open=True,
+        name="app",
+    )
 
 
 def executar_consulta(sql: str, params: Mapping[str, object] | None = None) -> pd.DataFrame:
     """Roda uma consulta parametrizada e devolve um DataFrame (vazio, com as colunas, se não há linhas)."""
-    with conectar_app() as conn:
+    with abrir_pool().connection() as conn:
         cur = conn.execute(sql, params)
         colunas = [c.name for c in cur.description]
         return pd.DataFrame(cur.fetchall(), columns=colunas)
