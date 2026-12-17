@@ -44,6 +44,7 @@ import requests
 from psycopg.rows import dict_row
 
 from src import config, db
+from src.criterios import CRITERIOS, identificar_criterio_principal
 from src.ingestao import http
 from src.ingestao.http import ErroColeta
 from src.transformacao import runner
@@ -172,21 +173,6 @@ ORDER BY data_referencia DESC
 LIMIT 1
 """
 
-# critério em gold.pesos_ranking → colunas de gold.ranking_expansao
-COLUNAS_CRITERIO = {
-    "populacao": "populacao",
-    "pib_per_capita": "pib_pc",
-    "crescimento_pop": "cresc_pop",
-    "dinamismo": "dinamismo",
-}
-# Nome de tela de cada critério (o mesmo de src/app/componentes.py::CRITERIOS, conferido em teste). Fica
-# aqui, e não importado do app, para o pipeline não depender do Streamlit (issue #81).
-NOMES_CRITERIO = {
-    "populacao": "Tamanho de mercado",
-    "pib_per_capita": "Poder de compra",
-    "crescimento_pop": "Crescimento populacional",
-    "dinamismo": "Dinamismo econômico",
-}
 # Casas decimais da tela (spec §8): nota e percentuais com 1 casa, reais sem centavos. A IA recebe os
 # números já como a tela mostra; assim ela não copia "19,7499 %" e a validação compara o que se vê.
 CASAS_NOTA = 1
@@ -215,19 +201,6 @@ def _numero(valor, casas: int | None = None):
 def _inteiro(valor):
     """``45123.0`` → ``45123`` (reais sem centavos, como a tela); ausente continua ``None``."""
     return None if valor is None else int(valor)
-
-
-def identificar_destaque(linha: dict) -> str | None:
-    """Nome de tela do critério de maior contribuição: a mesma regra do "principal motivo" do app
-    (``componentes.identificar_criterio_principal``: empate fica com o primeiro na ordem dos critérios)."""
-    melhor, maior = None, None
-    for chave, coluna in COLUNAS_CRITERIO.items():
-        valor = linha.get(f"contrib_{coluna}")
-        if valor is None:
-            continue
-        if maior is None or valor > maior:
-            melhor, maior = chave, valor
-    return NOMES_CRITERIO[melhor] if melhor else None
 
 
 def listar_recortes(conn: psycopg.Connection) -> list[tuple[str, str]]:
@@ -277,21 +250,22 @@ def montar_entrada(conn: psycopg.Connection, recorte_tipo: str, recorte: str) ->
     else:
         nome = recorte  # sigla da UF: a gold não guarda o nome da UF
     pesos = {
-        NOMES_CRITERIO[linha["criterio"]]: _numero(Decimal(linha["peso"]) * 100, 2)
+        CRITERIOS[linha["criterio"]].nome: _numero(Decimal(linha["peso"]) * 100, 2)
         for linha in _consultar(conn, SQL_PESOS, {"vertical": VERTICAL})
-        if linha["criterio"] in NOMES_CRITERIO
+        if linha["criterio"] in CRITERIOS
     }
     ranking = []
     for linha in top:
+        destaque = identificar_criterio_principal(linha)
         ranking.append(
             {
                 "posicao": linha["posicao"],
                 "nome": linha["nome"],
                 "uf": linha["uf_sigla"],
                 "nota_final": _numero(linha["score"], CASAS_NOTA),
-                "destaque": identificar_destaque(linha),
+                "destaque": CRITERIOS[destaque].nome if destaque else None,
                 "notas_por_criterio": {
-                    NOMES_CRITERIO[c]: _numero(linha[f"pctl_{col}"], CASAS_NOTA) for c, col in COLUNAS_CRITERIO.items()
+                    c.nome: _numero(linha[c.coluna_nota], CASAS_NOTA) for c in CRITERIOS.values()
                 },
                 "populacao_habitantes": linha["populacao"],
                 "pib_per_capita_reais": _inteiro(_numero(linha["pib_per_capita"], CASAS_REAIS)),

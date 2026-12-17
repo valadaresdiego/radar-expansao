@@ -244,7 +244,7 @@ def ler_sem_dados(
 def ler_pesos(vertical: str = VERTICAL_PADRAO) -> pd.DataFrame:
     """``criterio``, ``peso`` (0–1) de ``gold.pesos_ranking``, do maior para o menor peso.
 
-    Os textos de cada critério estão em ``componentes.CRITERIOS``; os números vêm só daqui.
+    Os textos de cada critério estão em ``src/criterios.py``; os números vêm só daqui.
     """
     return executar_consulta(SQL_PESOS, {"vertical": vertical})
 

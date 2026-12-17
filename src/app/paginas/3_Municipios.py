@@ -11,6 +11,7 @@ import streamlit as st
 
 from src.app import componentes as c
 from src.app import dados
+from src.criterios import CRITERIOS
 
 SEPARADORES_PT_BR = ",."  # plotly: decimal "," e milhar "."
 ROTULOS_ORIGEM = {"estimativa": "Estimativa", "censo": "Censo", "interpolada": "Interpolada"}
@@ -188,9 +189,9 @@ def montar_tabela_percentis(percentis: pd.DataFrame):
     tabela = {}
     for _, p in percentis.iterrows():
         tabela[ROTULOS_RECORTE.get(p["recorte_tipo"], p["recorte"])] = [
-            p[criterio.coluna_nota] for criterio in c.CRITERIOS.values()
+            p[criterio.coluna_nota] for criterio in CRITERIOS.values()
         ]
-    tabela = pd.DataFrame(tabela, index=[criterio.nome for criterio in c.CRITERIOS.values()]).rename_axis("Critério")
+    tabela = pd.DataFrame(tabela, index=[criterio.nome for criterio in CRITERIOS.values()]).rename_axis("Critério")
     return c.estilizar_tabela(tabela, dict.fromkeys(tabela.columns, formatar_percentil))
 
 

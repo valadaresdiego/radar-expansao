@@ -16,6 +16,7 @@ import requests
 import responses
 
 from src import config, pipeline, resumo_ia
+from src.criterios import CRITERIOS, identificar_criterio_principal
 from src.ingestao import http
 from src.ingestao.http import ErroColeta
 from src.resumo_ia import ErroResumo, Prompt
@@ -517,7 +518,7 @@ def test_entrada_do_recorte_vem_so_da_gold(gold):
         "pib_per_capita_reais", "crescimento_populacional_pct_ao_ano", "crescimento_real_pib_per_capita_pct_ao_ano",
     }  # fmt: skip
     # Prompt v2 (issue #99): critérios pelo nome de tela, sem contribuições (o modelo as chamava de "%").
-    nomes = set(resumo_ia.NOMES_CRITERIO.values())
+    nomes = {criterio.nome for criterio in CRITERIOS.values()}
     assert set(topo["notas_por_criterio"]) == set(entrada["pesos_pct"]) == nomes
     assert topo["destaque"] in nomes
     assert topo["populacao_habitantes"] == 300000
@@ -537,28 +538,16 @@ def test_entrada_do_recorte_vem_so_da_gold(gold):
     json.dumps(entrada)  # serializável
 
 
-def test_nomes_dos_criterios_iguais_aos_da_tela():
-    from src.app.componentes import CRITERIOS
-
-    assert resumo_ia.NOMES_CRITERIO == {chave: c.nome for chave, c in CRITERIOS.items()}
-
-
 def test_destaque_segue_a_regra_do_principal_motivo_do_app(gold):
-    from src.app.componentes import identificar_criterio_principal
-
     linhas = gold.execute(
         "SELECT r.*, i.populacao, i.pib_per_capita, i.cagr_pop_pct, i.cresc_real_pib_pc_pct FROM gold.ranking_expansao AS r"
         " JOIN gold.indicadores_municipio AS i USING (municipio_id) WHERE recorte_tipo = 'uf' AND recorte = 'MG'"
         " ORDER BY posicao LIMIT 5"
     )
     colunas = [c.name for c in linhas.description]
-    esperados = [resumo_ia.NOMES_CRITERIO[identificar_criterio_principal(dict(zip(colunas, l)))] for l in linhas]
+    esperados = [CRITERIOS[identificar_criterio_principal(dict(zip(colunas, l)))].nome for l in linhas]
     entrada = resumo_ia.montar_entrada(gold, "uf", "MG")
     assert [c["destaque"] for c in entrada["ranking"]] == esperados
-    # Empate fica com o primeiro na ordem dos critérios, como no app.
-    empate = {"contrib_populacao": 20, "contrib_pib_pc": 20, "contrib_cresc_pop": 1, "contrib_dinamismo": None}
-    assert resumo_ia.identificar_destaque(empate) == "Tamanho de mercado"
-    assert resumo_ia.identificar_destaque({}) is None
 
 
 def test_entrada_com_valores_do_termometro_quando_ligado(gold, monkeypatch):

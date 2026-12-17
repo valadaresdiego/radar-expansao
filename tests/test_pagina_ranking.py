@@ -18,6 +18,7 @@ from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
 from src.app import dados
+from src.criterios import CRITERIOS, identificar_criterio_principal, rotular_motivo
 from tests.apoio import texto_exibido
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -138,7 +139,7 @@ def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
     ]
     # O dado é número (o clique no cabeçalho ordena por ele: 10 depois de 9)...
     assert tabela["Posição"].tolist() == list(range(1, 11))
-    for coluna in (*(k.nome for k in c.CRITERIOS.values()), "Nota final"):
+    for coluna in (*(k.nome for k in CRITERIOS.values()), "Nota final"):
         assert pd.api.types.is_float_dtype(tabela[coluna]), coluna
     # ...e a tela mostra pt-BR.
     tela = texto_exibido(app.dataframe[0])
@@ -146,16 +147,16 @@ def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
     primeira = banco_falso["ranking"].iloc[0]
     assert tela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
     assert tela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
-    principal = c.identificar_criterio_principal(primeira)
+    principal = identificar_criterio_principal(primeira)
     assert principal in {"populacao", "pib_per_capita"}
-    assert tabela["Principal motivo"][0] == c.rotular_motivo(principal)  # ex.: "Poder de compra (PIB per capita)"
+    assert tabela["Principal motivo"][0] == rotular_motivo(principal)  # ex.: "Poder de compra (PIB per capita)"
 
 
 def test_soma_das_barras_e_a_nota_final(banco_falso):
     app = rodar()
     fig = figura(app)
     barras = [t for t in fig.data if t.type == "bar"]
-    assert [t.name for t in barras] == [crit.nome for crit in c.CRITERIOS.values()]
+    assert [t.name for t in barras] == [crit.nome for crit in CRITERIOS.values()]
     ranking = banco_falso["ranking"].head(10)
     for i, score in enumerate(ranking["score"]):
         soma = sum(valores(t.x)[i] for t in barras)
@@ -293,7 +294,7 @@ def test_sem_banco_mostra_erro_amigavel(monkeypatch):
 
 
 def slider(app, criterio: str):
-    nome = c.CRITERIOS[criterio].nome
+    nome = CRITERIOS[criterio].nome
     return next(s for s in app.slider if s.label == nome)
 
 

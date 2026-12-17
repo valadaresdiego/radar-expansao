@@ -21,7 +21,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.app import componentes, dados
-from src.app.componentes import CRITERIOS, formatar_numero, formatar_peso
+from src.app.componentes import formatar_numero, formatar_peso
+from src.criterios import CRITERIOS, identificar_criterio_principal, rotular_motivo
 
 TOP_TABELA = 10
 TOP_DESTAQUE = 5
@@ -47,12 +48,12 @@ def montar_tabela_top(ranking: pd.DataFrame, limite: int = TOP_TABELA) -> pd.Dat
     números: é por eles que o clique no cabeçalho ordena. O texto pt-BR vem de ``estilizar_top``."""
     linhas = []
     for _, linha in ranking.head(limite).iterrows():
-        principal = componentes.identificar_criterio_principal(linha)
+        principal = identificar_criterio_principal(linha)
         registro = {
             "Posição": linha["posicao"],
             "Município": linha["nome"],
             "UF": linha["uf_sigla"],
-            "Principal motivo": componentes.rotular_motivo(principal) if principal else TRACO,
+            "Principal motivo": rotular_motivo(principal) if principal else TRACO,
         }
         for criterio in CRITERIOS.values():
             registro[criterio.nome] = linha[criterio.coluna_nota]
@@ -256,7 +257,7 @@ def montar_tabela_csv(ranking: pd.DataFrame) -> pd.DataFrame:
     saida["Município"] = ranking["nome"]
     saida["UF"] = ranking["uf_sigla"]
     saida["Principal motivo"] = [
-        componentes.rotular_motivo(p) if (p := componentes.identificar_criterio_principal(linha)) else pd.NA
+        rotular_motivo(p) if (p := identificar_criterio_principal(linha)) else pd.NA
         for _, linha in ranking.iterrows()
     ]
     for criterio in CRITERIOS.values():
