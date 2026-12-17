@@ -14,6 +14,10 @@ from typing import NamedTuple
 import pandas as pd
 import streamlit as st
 
+from src.app import recarga
+
+recarga.descartar_modulos_antigos()  # antes dos módulos que podem estar antigos depois de um deploy (issue #158)
+
 from src.app import componentes, dados
 
 TOP_N = 5
