@@ -5,10 +5,7 @@
 -- (não quebra a FK). Município sem Feature simplesmente não tem linha. Bronze vazia → nada a fazer.
 -- Upsert sem ruído: só conta como atualizada a linha cuja geometria mudou.
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-ultimas AS (
+WITH ultimas AS (
     SELECT DISTINCT ON (uf_id, qualidade, intrarregiao) payload
     FROM bronze.ibge_malhas
     ORDER BY uf_id, qualidade, intrarregiao, coletado_em DESC, id DESC
@@ -38,15 +35,13 @@ upsert AS (
     WHERE d.geometria IS DISTINCT FROM EXCLUDED.geometria
     RETURNING (xmax = 0) AS inserida
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, linhas_atualizadas, linhas_descartadas, duracao_ms)
-SELECT p.execucao_id, 'silver', 'dim_malha_municipio', 'sucesso', t.inseridas, t.atualizadas,
-       (SELECT count(*) FROM unicas)::int - (SELECT count(*) FROM validas)::int,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'dim_malha_municipio' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.atualizadas AS linhas_atualizadas,
+       (SELECT count(*) FROM unicas)::int - (SELECT count(*) FROM validas)::int AS linhas_descartadas
+FROM (
     SELECT count(*) FILTER (WHERE inserida)::int     AS inseridas,
            count(*) FILTER (WHERE NOT inserida)::int AS atualizadas
     FROM upsert
-) AS t
-WHERE p.execucao_id IS NOT NULL;
+) AS t;

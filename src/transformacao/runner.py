@@ -8,6 +8,10 @@ arquivos entram, ou nenhum. Se quem chama já abriu uma transação, a pasta vir
 um savepoint dentro dela; é assim que a gold e as checagens bloqueantes ficam
 numa transação só (spec.md §1.3, §11).
 
+Etapas (issue #152): cada comando de ``10_silver/`` e ``20_gold/`` que carrega uma tabela termina com um
+``SELECT`` das próprias métricas (``COLUNAS_ETAPA``). Com o parâmetro ``execucao_id``, ``executar_pasta`` grava
+cada uma em ``ops.execucao_etapa``, na mesma transação: se a pasta é desfeita, as etapas dela também são.
+
 Checagens da gold: ``coletar_checagens`` roda os ``90_qualidade/gold_*.sql``, que são
 ``SELECT`` sem efeito colateral, e devolve as linhas. Quem chama decide entre COMMIT
 e ROLLBACK e grava o resultado em ``ops`` fora da transação.
@@ -32,6 +36,8 @@ from pathlib import Path
 
 import psycopg
 
+from src import config, db
+
 log = logging.getLogger(__name__)
 
 PASTA_SQL = Path(__file__).resolve().parent / "sql"
@@ -54,6 +60,11 @@ class ResultadoArquivo:
     arquivo: str
     duracao_ms: int
 
+
+# Pastas cujos .sql devolvem métricas de etapa → camada em ops.execucao_etapa.
+CAMADAS = {"10_silver": "silver", "20_gold": "gold"}
+COLUNA_TABELA = "tabela"  # a primeira coluna do SELECT de métricas: é ela que o identifica
+COLUNAS_ETAPA = frozenset({"linhas_inseridas", "linhas_atualizadas", "linhas_descartadas", "nulos", "detalhe"})
 
 COLUNAS_CHECAGEM = ("checagem", "bloqueante", "passou", "detalhe")
 
@@ -99,6 +110,23 @@ def aplicar_parametros(conn: psycopg.Connection, params: dict[str, object]) -> N
         )
 
 
+def ler_metricas(cur: psycopg.Cursor, arquivo: str) -> list[dict]:
+    """Métricas devolvidas pelos comandos de um arquivo, uma por tabela carregada (contrato da spec.md §4).
+
+    Percorre todos os resultados do arquivo. ``SELECT`` que começa por ``tabela`` é métrica, e coluna fora de
+    ``COLUNAS_ETAPA`` levanta ``ErroExecucaoSql``; os demais comandos são ignorados.
+    """
+    metricas = []
+    while True:
+        colunas = [c.name for c in cur.description or ()]
+        if colunas and colunas[0] == COLUNA_TABELA:
+            if estranhas := set(colunas[1:]) - COLUNAS_ETAPA:
+                raise ErroExecucaoSql(arquivo, f"métrica de etapa com coluna desconhecida: {sorted(estranhas)}")
+            metricas += [dict(zip(colunas, linha)) for linha in cur.fetchall()]
+        if not cur.nextset():
+            return metricas
+
+
 def executar_pasta(
     conn: psycopg.Connection,
     pasta: str | Path,
@@ -108,6 +136,7 @@ def executar_pasta(
     """Roda os ``.sql`` da pasta em ordem alfabética, numa transação; para no primeiro erro.
 
     Com ``prefixo``, só os arquivos cujo nome começa com ele (ex.: ``silver_`` em ``90_qualidade``).
+    Com ``execucao_id`` em ``params``, grava em ``ops`` as etapas das pastas de ``CAMADAS``.
     Levanta ``ErroExecucaoSql`` com o nome do arquivo que falhou. Nesse caso a
     transação (ou o savepoint) é desfeita e nenhum arquivo da pasta fica aplicado.
     """
@@ -117,6 +146,8 @@ def executar_pasta(
         log.warning("Nenhum arquivo %s*.sql em %s", prefixo, nome_pasta)
         return []
 
+    camada = CAMADAS.get(nome_pasta)
+    execucao_id = (params or {}).get("execucao_id") or None
     resultados: list[ResultadoArquivo] = []
     with conn.transaction():
         aplicar_parametros(conn, params or {})
@@ -124,13 +155,20 @@ def executar_pasta(
             inicio = time.perf_counter()
             try:
                 # Sem parâmetros o psycopg aceita vários comandos e não interpreta "%".
-                conn.execute(arquivo.read_text(encoding="utf-8"))
+                cur = conn.execute(arquivo.read_text(encoding="utf-8"))
+                metricas = ler_metricas(cur, arquivo.name) if camada else []
             except psycopg.Error as erro:
                 log.error("Falhou %s/%s: %s", nome_pasta, arquivo.name, erro)
                 raise ErroExecucaoSql(arquivo.name, str(erro).strip()) from erro
             duracao_ms = round((time.perf_counter() - inicio) * 1000)
             log.info("%s/%s em %d ms", nome_pasta, arquivo.name, duracao_ms)
             resultados.append(ResultadoArquivo(arquivo.name, duracao_ms))
+            if execucao_id is not None:
+                for metrica in metricas:
+                    tabela = metrica.pop(COLUNA_TABELA)
+                    db.registrar_etapa(
+                        conn, execucao_id, camada, tabela, "sucesso", duracao_ms=duracao_ms, **metrica
+                    )
     return resultados
 
 
@@ -204,8 +242,6 @@ def montar_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = montar_parser().parse_args(argv)
     pasta = PASTA_DDL if args.ddl else args.pasta
-
-    from src import config, db  # importados aqui: importar o runner não exige banco configurado
 
     try:
         resolver_pasta(pasta)  # falha cedo, antes de abrir conexão

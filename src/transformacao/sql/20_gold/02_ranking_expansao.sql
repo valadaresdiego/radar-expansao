@@ -4,14 +4,10 @@
 -- 33 recortes: Brasil ('BR'), as 5 regiões de silver.dim_regiao e as 27 UFs de silver.dim_uf.
 -- Recorte sem município elegível fica sem linhas, e isso não é erro: o DF tem um único município,
 -- Brasília, acima de 500 mil habitantes.
--- Com radar.execucao_id definido, grava a etapa gold / ranking_expansao (linhas e recortes vazios).
 
 TRUNCATE gold.ranking_expansao;
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-recortes (recorte_tipo, recorte, p_uf, p_regiao) AS (
+WITH recortes (recorte_tipo, recorte, p_uf, p_regiao) AS (
     SELECT 'brasil', 'BR', NULL::text, NULL::text
     UNION ALL
     SELECT 'regiao', r.sigla::text, NULL, r.sigla::text FROM silver.dim_regiao AS r
@@ -42,12 +38,9 @@ resumo AS (
             WHERE NOT EXISTS (SELECT 1 FROM gravado AS g
                               WHERE g.recorte_tipo = rc.recorte_tipo AND g.recorte = rc.recorte)) AS vazios
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, duracao_ms, detalhe)
-SELECT p.execucao_id, 'gold', 'ranking_expansao', 'sucesso', r.inseridas,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int,
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'ranking_expansao' AS tabela,
+       r.inseridas AS linhas_inseridas,
        left(r.com_linhas || ' de ' || r.recortes || ' recortes com municípios elegíveis'
-            || coalesce('; sem elegíveis: ' || r.vazios, ''), 500)
-FROM parametros AS p
-CROSS JOIN resumo AS r
-WHERE p.execucao_id IS NOT NULL;
+            || coalesce('; sem elegíveis: ' || r.vazios, ''), 500) AS detalhe
+FROM resumo AS r;

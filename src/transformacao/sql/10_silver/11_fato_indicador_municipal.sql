@@ -11,10 +11,7 @@
 -- 9. Upsert com IS DISTINCT FROM: linhas_atualizadas conta só revisões reais.
 -- 10. nulos = nulos das linhas válidas, por indicador municipal (0 incluído).
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-particoes AS (
+WITH particoes AS (
     SELECT DISTINCT ON (b.agregado, b.variavel, b.localidades, b.periodos)
            b.id, b.coletado_em, b.variavel, b.payload, i.indicador
     FROM bronze.ibge_agregados AS b
@@ -75,14 +72,13 @@ nulos AS (
     ) AS n USING (indicador)
     WHERE i.escopo = 'municipal'
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, linhas_atualizadas,
-     linhas_descartadas, nulos, duracao_ms)
-SELECT p.execucao_id, 'silver', 'fato_indicador_municipal', 'sucesso', t.inseridas, t.atualizadas,
-       d.descartadas, nulos.por_indicador,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'fato_indicador_municipal' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.atualizadas AS linhas_atualizadas,
+       d.descartadas AS linhas_descartadas,
+       nulos.por_indicador AS nulos
+FROM (
     SELECT count(*) FILTER (WHERE inserida)::int     AS inseridas,
            count(*) FILTER (WHERE NOT inserida)::int AS atualizadas
     FROM upsert
@@ -90,5 +86,4 @@ CROSS JOIN (
 CROSS JOIN (
     SELECT count(*)::int AS descartadas FROM unicos WHERE NOT municipio_existe
 ) AS d
-CROSS JOIN nulos
-WHERE p.execucao_id IS NOT NULL;
+CROSS JOIN nulos;

@@ -101,9 +101,9 @@ def dimensoes(indicadores):
 
 
 def materializar(conn, execucao_id=None) -> None:
-    if execucao_id is not None:
-        runner.aplicar_parametros(conn, {"execucao_id": execucao_id})
-    conn.execute(ARQUIVO_RANKING.read_text(encoding="utf-8"))
+    """Roda só o arquivo do ranking pelo runner, que grava a etapa quando há ``execucao_id``."""
+    params = {"execucao_id": execucao_id} if execucao_id else {}
+    runner.executar_pasta(conn, "20_gold", params, prefixo="02_")
 
 
 # --- regra ---------------------------------------------------------------------------------------

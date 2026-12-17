@@ -310,7 +310,7 @@ def reconstruir_gold(conn: psycopg.Connection, execucao_id) -> bool:
 
     Checagem bloqueante reprovada → ROLLBACK: o dashboard segue com a gold anterior. As
     checagens são gravadas em ``ops`` depois, fora da transação, para o ROLLBACK não apagar o
-    registro da falha. O ROLLBACK também desfaz as etapas ``gold/*`` que os ``.sql`` gravaram,
+    registro da falha. O ROLLBACK também desfaz as etapas ``gold/*``, gravadas pelo runner,
     então a falha ganha a etapa ``gold / transacao_gold`` com o motivo.
     Devolve ``True`` se alguma checagem bloqueante falhou.
     """
