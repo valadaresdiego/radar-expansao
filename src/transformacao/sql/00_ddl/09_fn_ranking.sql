@@ -1,7 +1,7 @@
 -- gold.fn_ranking: ÚNICO lugar da regra do ranking (spec.md §3.4, §5.3–§5.5; AGENTS.md regra 8; PRD §7, R5).
 -- gold.ranking_expansao (20_gold/02_ranking_expansao.sql) e o dashboard só chamam esta função.
--- Idempotente: DROP FUNCTION IF EXISTS da assinatura antiga (sem p_pesos; CREATE OR REPLACE não troca a
--- lista de argumentos) + CREATE OR REPLACE. O GRANT EXECUTE da role radar_app está em 10_role_radar_app.sql.
+-- Idempotente: CREATE OR REPLACE. Ele não troca a lista de argumentos: para mudá-la, apague antes a
+-- assinatura antiga (DROP FUNCTION IF EXISTS), senão as duas convivem e a chamada fica ambígua. O GRANT EXECUTE da role radar_app está em 10_role_radar_app.sql.
 --
 -- Recorte: p_uf = sigla da UF, p_regiao = sigla da região; os dois NULL = Brasil. São dois parâmetros
 -- porque 'SE' é Sergipe (UF) e também Sudeste (região).
@@ -23,8 +23,6 @@
 -- Validação de p_pesos (qualquer falha → RAISE EXCEPTION, SQLSTATE 22023): objeto jsonb com exatamente os
 -- quatro critérios, cada um número entre 0 e 1, e |soma − 1| <= 0,0001 (tolerância = 1 casa de numeric(5,4),
 -- a precisão de gold.pesos_ranking). Os pesos NÃO são normalizados aqui: valem como foram enviados.
-DROP FUNCTION IF EXISTS gold.fn_ranking(text, text, integer, integer, text);
-
 CREATE OR REPLACE FUNCTION gold.fn_pesos_ranking(
     p_vertical text DEFAULT 'academia',
     p_pesos    jsonb DEFAULT NULL

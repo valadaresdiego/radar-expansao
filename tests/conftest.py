@@ -155,7 +155,9 @@ def silver_sintetica(conn_teste):
 
 @pytest.fixture
 def sem_pastas_sql(monkeypatch, tmp_path):
-    """``sql/`` vazio: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
+    """Pastas de ``sql/`` vazias: o pipeline não roda nenhum .sql de silver, qualidade ou gold."""
+    for pasta in ("10_silver", "20_gold", "90_qualidade"):
+        (tmp_path / pasta).mkdir()
     monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
     return tmp_path
 

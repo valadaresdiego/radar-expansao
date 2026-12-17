@@ -300,28 +300,6 @@ def coletar_bcb(
     return falhas
 
 
-def executar_se_existir(
-    conn: psycopg.Connection, pasta: str, execucao_id, prefixo: str = ""
-) -> list[runner.ResultadoArquivo]:
-    """Roda ``sql/<pasta>/<prefixo>*.sql``; pasta que ainda não existe é pulada (não é erro)."""
-    caminho = runner.PASTA_SQL / pasta
-    if not caminho.is_dir():
-        log.info("Pasta %s/ ainda não existe; nada a executar", pasta)
-        return []
-    return runner.executar_pasta(conn, caminho, {"execucao_id": execucao_id}, prefixo=prefixo)
-
-
-def coletar_checagens_se_existir(
-    conn: psycopg.Connection, pasta: str, execucao_id, prefixo: str
-) -> list[runner.ResultadoChecagem]:
-    """Resultado de ``sql/<pasta>/<prefixo>*.sql`` sem gravar nada; pasta que não existe → ``[]``."""
-    caminho = runner.PASTA_SQL / pasta
-    if not caminho.is_dir():
-        log.info("Pasta %s/ ainda não existe; nenhuma checagem a rodar", pasta)
-        return []
-    return runner.coletar_checagens(conn, caminho, prefixo, {"execucao_id": execucao_id})
-
-
 def reconstruir_gold(conn: psycopg.Connection, execucao_id) -> bool:
     """Gold atômica (spec.md §1.3, §11): ``20_gold/`` e ``gold_*`` numa transação só.
 
@@ -331,11 +309,12 @@ def reconstruir_gold(conn: psycopg.Connection, execucao_id) -> bool:
     então a falha ganha a etapa ``gold / transacao_gold`` com o motivo.
     Devolve ``True`` se alguma checagem bloqueante falhou.
     """
+    params = {"execucao_id": execucao_id}
     resultados: list[runner.ResultadoChecagem] = []
     reprovadas: list[runner.ResultadoChecagem] = []
     with conn.transaction():
-        executar_se_existir(conn, "20_gold", execucao_id)
-        resultados = coletar_checagens_se_existir(conn, "90_qualidade", execucao_id, prefixo="gold_")
+        runner.executar_pasta(conn, "20_gold", params)
+        resultados = runner.coletar_checagens(conn, "90_qualidade", "gold_", params)
         reprovadas = [r for r in resultados if r.bloqueante and not r.passou]
         if reprovadas:
             raise psycopg.Rollback()  # desfaz só este bloco (vira savepoint se já há transação)
@@ -362,8 +341,9 @@ def executar_transformacao(conn: psycopg.Connection, execucao_id) -> bool:
     pula a gold; bloqueante da gold que falha desfaz a gold. Nos dois casos o dashboard segue
     com a gold anterior (spec.md §11).
     """
-    executar_se_existir(conn, "10_silver", execucao_id)
-    executar_se_existir(conn, "90_qualidade", execucao_id, prefixo="silver_")
+    params = {"execucao_id": execucao_id}
+    runner.executar_pasta(conn, "10_silver", params)
+    runner.executar_pasta(conn, "90_qualidade", params, prefixo="silver_")
     if db.contar_checagens_bloqueantes_falhas(conn, execucao_id, "silver"):
         log.warning("Checagem bloqueante da silver falhou: a gold não será reconstruída")
         return True

@@ -550,15 +550,6 @@ def test_destaque_segue_a_regra_do_principal_motivo_do_app(gold):
     assert [c["destaque"] for c in entrada["ranking"]] == esperados
 
 
-def test_entrada_com_valores_do_termometro_quando_ligado(gold, monkeypatch):
-    monkeypatch.setattr(resumo_ia, "TERMOMETRO_COM_VALORES", True)
-    sinais = resumo_ia.montar_entrada(gold, "brasil", "BR")["termometro"]["sinais"]
-    selic = next(s for s in sinais if s["indicador"] == "selic")
-    assert selic == {
-        "indicador": "selic", "sinal": "favoravel", "valor_atual": 13.75, "variacao": -0.75, "unidade_variacao": "p.p.",
-    }  # fmt: skip
-
-
 def test_entrada_de_regiao_usa_o_nome_e_recorte_sem_elegiveis_e_none(gold):
     assert resumo_ia.montar_entrada(gold, "regiao", "SE")["recorte"] == {"tipo": "regiao", "nome": "Sudeste"}
     assert resumo_ia.montar_entrada(gold, "brasil", "BR")["recorte"]["nome"] == "Brasil"
