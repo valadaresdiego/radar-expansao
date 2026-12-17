@@ -284,15 +284,31 @@ st.title("Municípios")
 st.caption("Indicadores de cada município, respeitando os filtros da barra lateral.")
 
 indicadores = dados.ler_indicadores(uf=filtros.uf, regiao=filtros.regiao)
-indicadores = filtrar_por_populacao(indicadores, filtros.pop_min, filtros.pop_max)
-busca = st.text_input("Buscar município por nome", placeholder="Ex.: sao jose (com ou sem acento)")
-visiveis = filtrar_por_nome(indicadores, busca)
+na_faixa = filtrar_por_populacao(indicadores, filtros.pop_min, filtros.pop_max)
+busca = st.text_input(
+    "Buscar município por nome",
+    placeholder="Ex.: sao jose (com ou sem acento)",
+    help="A busca vale para a região e a UF da barra lateral e ignora a faixa de população.",
+).strip()
+# Quem busca pelo nome quer aquela cidade, mesmo fora da faixa (ex.: Belo Horizonte no filtro padrão).
+visiveis = filtrar_por_nome(indicadores, busca) if busca else na_faixa
 
 if visiveis.empty:
-    c.renderizar_filtro_vazio()
+    if busca and not indicadores.empty:
+        st.info(
+            f"Nenhum município com “{busca}” no nome neste recorte. Confira a grafia ou troque a região e a UF "
+            "na barra lateral.",
+            icon=":material/search_off:",
+        )
+    else:
+        c.renderizar_filtro_vazio()
     st.stop()
 
-st.caption(f"{c.formatar_numero(len(visiveis))} município(s).")
+fora = len(visiveis.index.difference(na_faixa.index))
+st.caption(
+    f"{c.formatar_numero(len(visiveis))} município(s)"
+    + (f", {c.formatar_numero(fora)} fora da faixa de população do filtro." if fora else ".")
+)
 c.renderizar_tabela(preparar_tabela(visiveis))
 
 ids = visiveis["municipio_id"].tolist()
