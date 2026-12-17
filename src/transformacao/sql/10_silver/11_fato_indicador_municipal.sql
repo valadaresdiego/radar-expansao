@@ -2,8 +2,7 @@
 -- Roda depois das dimensões (FKs em dim_municipio, dim_indicador e dim_calendario).
 -- 1. Usa só a resposta mais recente de cada partição (desempate: coletado_em DESC, id DESC).
 -- 3. Achata payload -> resultados -> series -> serie: uma linha por localidade + período + valor.
--- 4. Texto fora de ^-?\d+(\.\d+)?$ (-, .., ..., X, vazio) vira NULL, nunca zero.
---    A mesma regex está espelhada em src/transformacao/limpeza.py (tests/test_limpeza.py confere).
+-- 4. Texto que não é número (-, .., ..., X, vazio) vira NULL, nunca zero: silver.fn_valor_numerico.
 -- 4b. PIB negativo vira NULL (conta nos nulos do item 10).
 -- 5. municipio_id = lpad(id, 7, '0'). Município fora de dim_municipio é descartado e contado.
 -- 6. (agregado, variavel) -> indicador pelo join com dim_indicador (escopo municipal; o 7060 fica de fora).
@@ -29,7 +28,7 @@ achatado AS (
     SELECT p.indicador,
            lpad(s -> 'localidade' ->> 'id', 7, '0') AS municipio_id,
            kv.periodo::smallint                     AS ano,
-           CASE WHEN kv.valor_txt ~ '^-?\d+(\.\d+)?$' THEN kv.valor_txt::numeric END AS valor,
+           silver.fn_valor_numerico(kv.valor_txt)   AS valor,
            p.coletado_em,
            p.id                                     AS bronze_id
     FROM particoes AS p,

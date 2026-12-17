@@ -5,7 +5,7 @@
 -- 3. IPCA: achata payload -> resultados -> series -> serie; data = to_date(periodo, 'YYYYMM') (dia 1).
 --    A localidade (Brasil) não entra na chave. O filtro de classificação (315[7169], índice geral)
 --    é da coleta (§2.2); a silver não o reaplica.
--- 4. Mesma regex do 11_ (espelhada em src/transformacao/limpeza.py): o que não casa vira NULL, nunca zero.
+-- 4. Texto que não é número vira NULL, nunca zero: silver.fn_valor_numerico.
 -- 6/7. (agregado, variavel) e serie_sgs -> indicador pelo join com dim_indicador (escopo macro);
 --    nenhum código de fonte fixo neste arquivo.
 -- 8. DISTINCT ON (indicador, data): janelas sobrepostas do BCB ficam com a coleta mais recente.
@@ -30,7 +30,7 @@ particoes_ibge AS (
 achatado_ibge AS (
     SELECT p.indicador,
            to_date(kv.periodo, 'YYYYMM') AS data,
-           CASE WHEN kv.valor_txt ~ '^-?\d+(\.\d+)?$' THEN kv.valor_txt::numeric END AS valor,
+           silver.fn_valor_numerico(kv.valor_txt) AS valor,
            p.coletado_em,
            p.id                          AS bronze_id
     FROM particoes_ibge AS p,
@@ -53,7 +53,7 @@ particoes_bcb AS (
 achatado_bcb AS (
     SELECT p.indicador,
            to_date(e ->> 'data', 'DD/MM/YYYY') AS data,
-           CASE WHEN e ->> 'valor' ~ '^-?\d+(\.\d+)?$' THEN (e ->> 'valor')::numeric END AS valor,
+           silver.fn_valor_numerico(e ->> 'valor') AS valor,
            p.coletado_em,
            p.id                                AS bronze_id
     FROM particoes_bcb AS p,

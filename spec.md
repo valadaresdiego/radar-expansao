@@ -633,7 +633,7 @@ Ordem de carga: dimensões (`dim_calendario`, `dim_indicador`, `dim_regiao`, `di
    ```
    - Agregados municipais (6579, 4709, 5938): `ano = periodo::smallint` → `fato_indicador_municipal`.
    - IPCA (7060): `data = to_date(periodo, 'YYYYMM')` (dia 1 do mês) → `fato_indicador_macro`. A localidade é `1` (Brasil) e não vira chave.
-4. **Limpar valores.** Qualquer texto que não case com `^-?\d+(\.\d+)?$` vira **NULL, nunca zero**. Isso cobre os símbolos do IBGE: `-`, `..`, `...`, `X` e vazio. No IBGE, `-` significa "zero absoluto", mas população ou PIB municipal iguais a zero não existem, então NULL é o tratamento correto para estes indicadores. Caso real hoje: Boa Esperança do Norte (MT) vem com `"2024": "..."` na tabela 6579. O IPCA pode ser negativo (ex.: `-0.32` em 2026-08); a regex aceita o sinal.
+4. **Limpar valores.** `silver.fn_valor_numerico(text)` (`00_ddl/04_silver.sql`, `IMMUTABLE`, issue #147) é o único lugar da regra: qualquer texto que não case com `^-?[0-9]+(\.[0-9]+)?$` vira **NULL, nunca zero**. Isso cobre os símbolos do IBGE: `-`, `..`, `...`, `X` e vazio. No IBGE, `-` significa "zero absoluto", mas população ou PIB municipal iguais a zero não existem, então NULL é o tratamento correto para estes indicadores. Caso real hoje: Boa Esperança do Norte (MT) vem com `"2024": "..."` na tabela 6579. O IPCA pode ser negativo (ex.: `-0.32` em 2026-08); a regex aceita o sinal.
    - **PIB negativo vira NULL** (issue #67). O IBGE publica PIB municipal negativo em casos raros: Guamaré (RN, 2404507) tem −19.046 mil reais em 2012 na tabela 5938. Silver e gold não aceitam PIB negativo, então `pib < 0` vira NULL no `11_fato_indicador_municipal.sql` e entra na contagem de nulos (item 10). A bronze guarda o valor original. Só o PIB tem essa regra; o IPCA negativo é legítimo e a população nunca vem negativa.
 5. **Códigos padronizados.** Município: `lpad(id, 7, '0')::char(7)`. UF e região: `smallint` com os mesmos IDs do IBGE em todas as tabelas. Linhas cujo município não existe em `dim_municipio` são descartadas, contadas e registradas em `ops.execucao_etapa.linhas_descartadas` (não quebram a FK). A contagem é feita depois da deduplicação do item 8, ou seja, uma por chave `(municipio_id, ano, indicador)`.
 6. **Indicador de cada linha.** (agregado, variável) → `indicador` pelo seed de `dim_indicador`: 6579/9324 → `populacao_estimada`; 4709/93 → `populacao_censo`; 5938/37 → `pib`; 7060/63 → `ipca_mensal`; 7060/2265 → `ipca_12m`.
@@ -927,7 +927,6 @@ radar-expansao/
 │   │   └── bcb.py              # SGS → bronze
 │   ├── transformacao/
 │   │   ├── runner.py           # executa os .sql em ordem
-│   │   ├── limpeza.py          # espelho em Python da regex de limpeza do SQL (só para teste)
 │   │   ├── analise/            # SQL de análise, NÃO executado pelo runner (calibracao_termometro.sql, #23)
 │   │   └── sql/
 │   │       ├── 00_ddl/         # schemas, tabelas, seeds, função fn_ranking, role radar_app
@@ -1187,7 +1186,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 
 | Tipo | O que cobre | Como |
 |---|---|---|
-| Unitário — limpeza | `-`, `..`, `...`, `X`, vazio → `None`; `"6365"` → 6365; nunca zero | pytest (`tests/test_limpeza.py`), com `limpar_valor` de `src/transformacao/limpeza.py`, espelho da regex usada no SQL; o mesmo teste confere que o `.sql` contém exatamente `PADRAO_VALOR_NUMERICO` |
+| Integração — limpeza | `silver.fn_valor_numerico`: `-`, `..`, `...`, `X`, vazio, `NULL` e formato inválido → `NULL`, nunca zero; `6365` e `-0.32` → número; nenhum `.sql` da silver repete a regex | pytest contra `TEST_DB_URL` (`tests/test_limpeza.py`) |
 | Unitário — particionador | Nenhuma partição passa de `IBGE_LIMITE_VALORES`; MG (853 municípios) com 22 e 23 períodos cabe em 1 grupo (19.619 ≤ 20.000) e com 24 períodos vira 2 grupos; bisseção divide corretamente | pytest, sem rede |
 | Unitário — coletores | Montagem de URL (inclusive `N1[all]&classificacao=315[7169]` do IPCA), janelas de 5 anos do SGS, tratamento de 406/500/timeout, `fonte`/`endpoint`/`parametros` gravados | pytest + `responses` (mock HTTP) com fixtures reais em `tests/fixtures/` |
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
