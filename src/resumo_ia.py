@@ -12,7 +12,7 @@ Fluxo por recorte (Brasil, 5 regiões, 27 UFs, faixa padrão):
 3. ``solicitar_resumo`` chama a API do Groq (compatível com OpenAI) via ``src/ingestao/http.py``.
 4. ``validar_numeros``: todo número do texto tem de existir na entrada (regras abaixo). Reprovado,
    uma segunda tentativa avisa o modelo; reprovado de novo, o resumo anterior (se houver) fica.
-5. Aprovado → upsert em ``gold.resumo_ia``.
+5. Aprovado → upsert em ``gold.resumo_ia``, numa transação só dele (issue #141).
 
 Validação de números (a regra de verdade; a tela usa o mesmo formato pt-BR):
 
@@ -102,12 +102,13 @@ class ResultadoResumos:
     teto_atingido: bool = False
     falhas_api: dict[str, str] = field(default_factory=dict)  # recorte → mensagem
     falhas_validacao: dict[str, list[str]] = field(default_factory=dict)  # recorte → números reprovados
+    falhas_banco: dict[str, str] = field(default_factory=dict)  # recorte → erro de SQL
     validados: int = 0  # recortes que passaram pela validação (aprovados + reprovados)
     interrompido: str | None = None
 
     @property
     def houve_falha(self) -> bool:
-        return bool(self.falhas_api or self.falhas_validacao or self.interrompido)
+        return bool(self.falhas_api or self.falhas_validacao or self.falhas_banco or self.interrompido)
 
 
 # --- Prompt -----------------------------------------------------------------------------------
@@ -596,12 +597,24 @@ def solicitar_resumo(
 SQL_HASH_ATUAL = "SELECT entrada_hash FROM gold.resumo_ia WHERE recorte_tipo = %s AND recorte = %s"
 SQL_GRAVAR = """
 INSERT INTO gold.resumo_ia (recorte_tipo, recorte, texto, modelo, prompt_versao, entrada_hash, entrada, gerado_em)
-VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, clock_timestamp())  -- now() seria o início da transação do passo
+VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, clock_timestamp())
 ON CONFLICT (recorte_tipo, recorte) DO UPDATE SET
     texto = EXCLUDED.texto, modelo = EXCLUDED.modelo, prompt_versao = EXCLUDED.prompt_versao,
     entrada_hash = EXCLUDED.entrada_hash, entrada = EXCLUDED.entrada, gerado_em = EXCLUDED.gerado_em
 """
 SQL_REMOVER = "DELETE FROM gold.resumo_ia WHERE recorte_tipo = %s AND recorte = %s"
+
+
+def _preparar(conn, tipo: str, recorte: str, prompt: Prompt, modelo: str) -> tuple[dict | None, str, bool]:
+    """``(entrada, hash, inalterado)`` do recorte. Sem elegíveis (``entrada`` None), apaga o resumo antigo,
+    que ficaria desatualizado."""
+    entrada = montar_entrada(conn, tipo, recorte)
+    if entrada is None:
+        conn.execute(SQL_REMOVER, (tipo, recorte))
+        return None, "", False
+    hash_entrada = calcular_entrada_hash(entrada, prompt.versao, modelo)
+    atual = conn.execute(SQL_HASH_ATUAL, (tipo, recorte)).fetchone()
+    return entrada, hash_entrada, atual is not None and atual[0] == hash_entrada
 
 
 def _gravar(conn, tipo, recorte, texto, modelo, prompt, hash_entrada, entrada) -> None:
@@ -628,6 +641,10 @@ def gerar_resumos(
     Ritmo (plano gratuito do Groq, spec.md §11.1): ``pausa_segundos`` entre chamadas à API (não conta
     recorte de hash igual) e ``teto_segundos`` de tempo total; ao atingir o teto, os recortes que ainda
     pediriam chamada ficam em ``adiados`` (a próxima execução os gera: o hash não foi gravado).
+
+    Transações (issue #141): uma curta para ler o recorte e outra para gravar o resumo; nenhuma fica
+    aberta durante a chamada à API. Com ``conn`` em autocommit, cada resumo aprovado é confirmado na hora.
+    Erro de SQL num recorte vira falha só dele.
     """
     modelo = modelo or config.GROQ_MODELO
     prompt = prompt or carregar_prompt()
@@ -640,17 +657,23 @@ def gerar_resumos(
     chamadas = 0
     resultado = ResultadoResumos()
     falhas_seguidas = 0
-    for tipo, recorte in listar_recortes(conn):
+    with conn.transaction():
+        recortes = listar_recortes(conn)
+    for tipo, recorte in recortes:
         rotulo = f"{tipo}:{recorte}"
-        entrada = montar_entrada(conn, tipo, recorte)
-        if entrada is None:
-            # Sem elegíveis (ex.: DF): não há o que resumir. Um resumo antigo ficaria desatualizado.
-            conn.execute(SQL_REMOVER, (tipo, recorte))
+        if conn.closed:
+            resultado.interrompido = "a conexão com o banco caiu; restante pulado"
+            break
+        try:
+            with conn.transaction():
+                entrada, hash_entrada, inalterado = _preparar(conn, tipo, recorte, prompt, modelo)
+        except psycopg.Error as erro:
+            _registrar_falha_de_banco(resultado, rotulo, erro)
+            continue
+        if entrada is None:  # sem elegíveis (ex.: DF): não há o que resumir
             resultado.sem_elegiveis += 1
             continue
-        hash_entrada = calcular_entrada_hash(entrada, prompt.versao, modelo)
-        atual = conn.execute(SQL_HASH_ATUAL, (tipo, recorte)).fetchone()
-        if atual is not None and atual[0] == hash_entrada:
+        if inalterado:
             resultado.inalterados += 1
             continue
 
@@ -705,9 +728,19 @@ def gerar_resumos(
         if estranhos:
             resultado.falhas_validacao[rotulo] = estranhos
             continue  # mantém o resumo anterior (ou nenhum)
-        _gravar(conn, tipo, recorte, texto, modelo, prompt, hash_entrada, entrada)
+        try:
+            with conn.transaction():
+                _gravar(conn, tipo, recorte, texto, modelo, prompt, hash_entrada, entrada)
+        except psycopg.Error as erro:
+            _registrar_falha_de_banco(resultado, rotulo, erro)
+            continue
         resultado.gerados += 1
     return resultado
+
+
+def _registrar_falha_de_banco(resultado: ResultadoResumos, rotulo: str, erro: psycopg.Error) -> None:
+    log.warning("Resumo IA %s: erro no banco: %s: %s", rotulo, type(erro).__name__, erro)
+    resultado.falhas_banco[rotulo] = f"{type(erro).__name__}: {erro}"[:200]
 
 
 def registrar_resultado(
@@ -724,6 +757,8 @@ def registrar_resultado(
         partes.append("falha da API: " + "; ".join(f"{r} ({m})" for r, m in resultado.falhas_api.items()))
     if resultado.falhas_validacao:
         partes.append("números reprovados: " + "; ".join(resultado.falhas_validacao))
+    if resultado.falhas_banco:
+        partes.append("erro no banco: " + "; ".join(f"{r} ({m})" for r, m in resultado.falhas_banco.items()))
     if resultado.interrompido:
         partes.append(resultado.interrompido)
     if resultado.teto_atingido:
@@ -775,10 +810,7 @@ def executar(conn: psycopg.Connection, execucao_id, *, sessao: requests.Session 
     modelo = config.GROQ_MODELO
     try:
         prompt = carregar_prompt()
-        # Savepoint (ou transação, em autocommit): um erro de SQL aqui é desfeito sem envenenar a
-        # transação de quem chama, e o registro da falha em ops logo abaixo ainda funciona.
-        with conn.transaction():
-            resultado = gerar_resumos(conn, chave, modelo=modelo, prompt=prompt, sessao=sessao)
+        resultado = gerar_resumos(conn, chave, modelo=modelo, prompt=prompt, sessao=sessao)
     except Exception as erro:  # noqa: BLE001  a IA é complemento: nada aqui derruba o pipeline
         log.error("Resumo por IA falhou: %s: %s", type(erro).__name__, erro)
         try:
@@ -798,6 +830,6 @@ def executar(conn: psycopg.Connection, execucao_id, *, sessao: requests.Session 
     log.info(
         "Resumo por IA: %s gerado(s), %s inalterado(s), %s sem elegíveis, %s falha(s)",
         resultado.gerados, resultado.inalterados, resultado.sem_elegiveis,
-        len(resultado.falhas_api) + len(resultado.falhas_validacao),
+        len(resultado.falhas_api) + len(resultado.falhas_validacao) + len(resultado.falhas_banco),
     )  # fmt: skip
     return resultado
