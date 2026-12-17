@@ -26,7 +26,10 @@ Este documento diz **como** o sistema é construído. O **porquê** e o **o quê
 | R8 | Atualização automática | §7, §9.4 |
 | R9 | Observabilidade mínima | §3.5, §11 |
 | R10 | Segredos e configuração | §10 |
-| R13 | Mapa da UF com municípios coloridos pelo score | §2.4, §3.2 a §3.4, §4, §7, §8 (página Ranking) |
+| R11 | Ajuste de pesos do ranking (P1) | §3.4 (`p_pesos` de `gold.fn_ranking`), §8 (página Ranking) |
+| R12 | Exportar o ranking em CSV (P1) | §8 (página Ranking) |
+| R13 | Mapa da UF com municípios coloridos pelo score (P1) | §2.4, §3.2 a §3.4, §4, §7, §8 (página Ranking) |
+| R14 | Ficha do município (P1) | §3.4 (`gold.serie_municipio`), §5.2, §8 (página Municípios) |
 | R15 | Resumo em linguagem natural por IA (P1) | §3.4 (`gold.resumo_ia`), §8 (Início), §11.1 |
 
 ### 0.2 Perguntas de negócio → dado gold → tela
@@ -962,7 +965,7 @@ cp .env.example .env              # preencher SUPABASE_DB_URL (string do pooler,
 # 3. Criar schemas, tabelas, seeds e função
 python -m src.transformacao.runner --ddl
 
-# 4. Primeira carga completa (~84 chamadas ao IBGE + 4 ao BCB: 2 séries × 2 janelas de 5 anos desde 2019)
+# 4. Primeira carga completa (~111 chamadas ao IBGE, sendo 27 da malha, + 4 ao BCB: 2 séries × 2 janelas de 5 anos desde 2019)
 python -m src.pipeline --fonte todas --full
 
 # 5. Dashboard
@@ -985,7 +988,7 @@ python -m ruff check src tests
 3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
    - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v7.0.1`), em versões que rodam no Node 24 (issue #121). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
-   - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~84 chamadas).
+   - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~111 chamadas, §6.2).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
    - O passo "Rodar o pipeline" tem `id: pipeline`, e o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT` (`pipeline.registrar_status_no_actions`). Com `parcial`, roda o passo **"Marcar execução parcial"**, que deixa uma anotação `::warning` na execução e é o que o `avisos.yml` procura (item 5). O nome é o contrato entre os arquivos: um teste (`test_aviso_de_parcial_casa_com_o_passo_dos_workflows`) confere que os três dizem o mesmo.
@@ -1141,7 +1144,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 
 **Onde roda.** No pipeline (`src/resumo_ia.py`, chamado por `pipeline.executar`), **depois do `COMMIT` da gold** e fora da transação dela: uma falha da IA nunca desfaz a gold. A chave da API (`GROQ_API_KEY`) só existe no pipeline; o app só lê `gold.resumo_ia` (§3.4). Só roda se a gold foi reconstruída (se uma checagem bloqueante falhou, não há gold nova para resumir).
 
-**Recortes e entrada.** Os 33 recortes da faixa padrão (Brasil, 5 regiões, 27 UFs), lidos de `gold.ranking_expansao`; nada de silver nem de bronze. A entrada de cada recorte é um JSON (`montar_entrada`): `recorte` (tipo e nome; UF pela sigla), `municipios_elegiveis`, `faixa_populacao` (em habitantes e em mil), `pesos_pct` (de `gold.pesos_ranking`, pelo nome de tela do critério), `referencia` (anos e janelas de população e PIB, de `gold.indicadores_municipio`), `ranking` (top 5: posição, nome, UF, `nota_final`, `destaque` = nome do critério de maior contribuição, pela mesma regra do "principal motivo" do app, `notas_por_criterio` e os valores de `populacao_habitantes`, `pib_per_capita_reais`, `crescimento_populacional_pct_ao_ano` e `crescimento_real_pib_per_capita_pct_ao_ano`) e `termometro` (veredito, favoráveis, desfavoráveis, total de sinais e o `sinal` de `selic`, `ipca_12m` e `dolar`). **Prompt v2 (issue #99):** os números já vão como a tela os mostra (nota e percentuais com 1 casa, reais sem centavos) e os critérios pelo nome de tela ("Tamanho de mercado", "Poder de compra", "Crescimento populacional", "Dinamismo econômico", em `resumo_ia.NOMES_CRITERIO`, conferidos em teste contra `componentes.CRITERIOS`); as contribuições saíram da entrada (o modelo as chamava de "%") e os nomes das chaves dizem a unidade, para o modelo não trocar rótulos. Recorte **sem elegíveis** (DF, Centro-Oeste) não tem resumo: o termômetro já aparece no topo da página, e um resumo só dele seria repetição; um resumo antigo desse recorte é apagado.
+**Recortes e entrada.** Os 33 recortes da faixa padrão (Brasil, 5 regiões, 27 UFs), lidos de `gold.ranking_expansao`; nada de silver nem de bronze. A entrada de cada recorte é um JSON (`montar_entrada`): `recorte` (tipo e nome; UF pela sigla), `municipios_elegiveis`, `faixa_populacao` (em habitantes e em mil), `pesos_pct` (de `gold.pesos_ranking`, pelo nome de tela do critério), `referencia` (anos e janelas de população e PIB, de `gold.indicadores_municipio`), `ranking` (top 5: posição, nome, UF, `nota_final`, `destaque` = nome do critério de maior contribuição, pela mesma regra do "principal motivo" do app, `notas_por_criterio` e os valores de `populacao_habitantes`, `pib_per_capita_reais`, `crescimento_populacional_pct_ao_ano` e `crescimento_real_pib_per_capita_pct_ao_ano`) e `termometro` (veredito, favoráveis, desfavoráveis, total de sinais e o `sinal` de `selic`, `ipca_12m` e `dolar`). **Prompt v2 (issue #99):** os números já vão como a tela os mostra (nota e percentuais com 1 casa, reais sem centavos) e os critérios pelo nome de tela ("Tamanho de mercado", "Poder de compra", "Crescimento populacional", "Dinamismo econômico", em `resumo_ia.NOMES_CRITERIO`, conferidos em teste contra `componentes.CRITERIOS`); as contribuições saíram da entrada (o modelo as chamava de "%") e os nomes das chaves dizem a unidade, para o modelo não trocar rótulos. Recorte **sem elegíveis** (ex.: o DF, cujo único município, Brasília, está acima da faixa) não tem resumo: o termômetro já aparece no topo da página, e um resumo só dele seria repetição; um resumo antigo desse recorte é apagado.
 
 **Termômetro sem valores (desvio do pedido original).** A entrada leva só a classificação de cada sinal, não o valor, a variação nem a `regra`. O dólar muda todo dia útil; com o valor na entrada o hash mudaria a cada execução do cron do BCB e os 33 resumos seriam regenerados todo dia (cerca de US$ 0,5 por dia no Opus 5.5). Com só a classificação, o hash muda quando o ranking, o veredito ou um sinal muda. Voltar aos valores é uma constante: `resumo_ia.TERMOMETRO_COM_VALORES = True`.
 

@@ -136,7 +136,7 @@ Detalhes e alternativas descartadas no `spec.md` §13.1.
 ## Qualidade e reprodutibilidade
 
 - **Checagens de qualidade** a cada execução, gravadas em `ops.checagem_qualidade` e visíveis na página Status: cobertura de municípios, meses faltando, Selic nula, coerência dos sinais, soma das contribuições igual à nota, entre outras.
-- **Conferência com a fonte:** um teste monta o top 10 de população de MG pelo pipeline inteiro (fixture real do IBGE → bronze → silver → gold) e compara com o JSON do próprio IBGE.
+- **Conferência com a fonte:** um teste monta o top 10 de população de MG pelo pipeline inteiro (fixture real do IBGE → bronze → silver → gold) e compara com o JSON do próprio IBGE. Para conferir à mão: população na [tabela 6579 do SIDRA](https://sidra.ibge.gov.br/tabela/6579) e Selic meta no [site do BCB](https://www.bcb.gov.br/controleinflacao/taxaselic).
 - **Reprodutibilidade:** `tests/test_reprodutibilidade.py` compara o `md5` da `gold.ranking_expansao` inteira em três montagens com os mesmos dados de entrada: a gold de novo e a bronze recarregada em ordem inversa. As três dão o mesmo resultado. A mesma consulta serve para conferir produção (`spec.md` §12).
 
 ## Como rodar localmente
@@ -155,7 +155,7 @@ cp .env.example .env               # preencher SUPABASE_DB_URL (pooler do Supaba
 # 3. Schemas, tabelas, seeds e funções
 python -m src.transformacao.runner --ddl
 
-# 4. Primeira carga completa (~84 chamadas ao IBGE e 4 ao BCB)
+# 4. Primeira carga completa (~111 chamadas ao IBGE e 4 ao BCB)
 python -m src.pipeline --fonte todas --full
 
 # 5. Dashboard
@@ -167,7 +167,7 @@ As variáveis de ambiente estão em [`.env.example`](.env.example) e no `spec.md
 **Deploy:**
 - O app publicado roda no Streamlit Community Cloud, com o arquivo `src/app/main.py`, Python 3.12 e só o secret `SUPABASE_DB_URL_APP` (role `radar_app`).
 - Os workflows usam os secrets `SUPABASE_DB_URL` e `GROQ_API_KEY` do GitHub e instalam só o `requirements-pipeline.txt`; o app instala o `requirements.txt`. Os dois têm versões fixas e são gerados a partir dos `.in` (`spec.md` §9.1).
-- Depois de um merge que mexe no app, confira o link público: o Streamlit Cloud pode manter um módulo antigo em memória. Se uma página quebrar com `AttributeError`, recrie o app (`spec.md` §9.5).
+- Depois de um merge que mexe no app, o `conferir_app.yml` abre as 7 páginas do link público e avisa por issue se alguma falhar (`spec.md` §9.5).
 - Passo a passo no `spec.md` §9.4 e §9.5.
 
 ## Testes
