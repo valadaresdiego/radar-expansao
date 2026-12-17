@@ -17,6 +17,10 @@ on:
         description: Carga completa (ignora os watermarks)
         type: boolean
         default: false
+      sem_coleta:
+        description: Refazer silver e gold a partir da bronze, sem chamar as APIs (ignora fonte e full)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
       # Agendado não tem inputs: cai no padrão do workflow.
       fonte: ${{ inputs.fonte || 'bcb' }}
       full: ${{ inputs.full || false }}
+      sem_coleta: ${{ inputs.sem_coleta || false }}
       timeout: 20
     secrets:
       SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}

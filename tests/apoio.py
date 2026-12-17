@@ -136,9 +136,32 @@ def montar_localidades_de(*payloads, excluir=()) -> list[dict]:
     return list(municipios.values())
 
 
+CODIGOS_UF = (*range(11, 18), *range(21, 30), 31, 32, 33, 35, *range(41, 44), *range(50, 54))
+SIGLAS_REGIAO = {1: "N", 2: "NE", 3: "SE", 4: "S", 5: "CO"}
+
+
+def completar_ufs(localidades: list[dict]) -> list[dict]:
+    """Uma cidade fictícia em cada UF que falta: 27 UFs e 5 regiões, como as checagens bloqueantes exigem."""
+    presentes = {m["UF-id"] for m in localidades}
+    ficticias = [
+        {
+            **localidades[0],
+            "municipio-id": uf * 100000 + 1, "municipio-nome": f"Cidade {uf}",
+            "UF-id": uf, "UF-sigla": str(uf), "UF-nome": f"Estado {uf}",
+            "regiao-id": uf // 10, "regiao-sigla": SIGLAS_REGIAO[uf // 10], "regiao-nome": f"Região {uf // 10}",
+        }
+        for uf in CODIGOS_UF
+        if uf not in presentes
+    ]  # fmt: skip
+    return localidades + ficticias
+
+
 def gravar_localidades_de(conn, *payloads, excluir=()) -> None:
     """Grava na bronze a resposta de ``montar_localidades_de``, como o coletor grava."""
-    payload = montar_localidades_de(*payloads, excluir=excluir)
+    gravar_localidades(conn, montar_localidades_de(*payloads, excluir=excluir))
+
+
+def gravar_localidades(conn, payload: list[dict]) -> None:
     conn.execute(
         ibge.SQL_INSERIR_LOCALIDADES,
         (

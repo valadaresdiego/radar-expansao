@@ -9,13 +9,18 @@ CREATE TABLE IF NOT EXISTS ops.execucao (
     finalizado_em timestamptz,
     gatilho       text        NOT NULL CHECK (gatilho IN ('agenda', 'manual')),
     escopo        text        NOT NULL CHECK (escopo IN ('bcb', 'ibge', 'todas')),
-    modo          text        NOT NULL CHECK (modo IN ('incremental', 'full')),
+    modo          text        NOT NULL CHECK (modo IN ('incremental', 'full', 'sem_coleta')),
     status        text        NOT NULL DEFAULT 'rodando'
                               CHECK (status IN ('rodando', 'sucesso', 'parcial', 'falha')),
     erro          text
 );
 
--- Frescor do dashboard: max(finalizado_em) WHERE status = 'sucesso' (spec.md §11).
+-- Banco criado antes do modo sem_coleta (issue #142): o CREATE TABLE IF NOT EXISTS não troca o CHECK.
+ALTER TABLE ops.execucao
+    DROP CONSTRAINT IF EXISTS execucao_modo_check,
+    ADD CONSTRAINT execucao_modo_check CHECK (modo IN ('incremental', 'full', 'sem_coleta'));
+
+-- Frescor do dashboard: max(finalizado_em) WHERE status = 'sucesso' AND modo <> 'sem_coleta' (spec.md §11).
 CREATE INDEX IF NOT EXISTS execucao_status_finalizado_em_idx
     ON ops.execucao (status, finalizado_em DESC);
 

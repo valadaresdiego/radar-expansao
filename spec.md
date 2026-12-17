@@ -571,7 +571,7 @@ Notas gerais da gold (`06_gold.sql`): as tabelas não têm FK para a silver (sã
 | iniciado_em, finalizado_em | timestamptz | |
 | gatilho | text | `agenda` / `manual` |
 | escopo | text | `bcb` / `ibge` / `todas` |
-| modo | text | `incremental` / `full` |
+| modo | text | `incremental` / `full` / `sem_coleta` (§7) |
 | status | text | `rodando` / `sucesso` / `parcial` / `falha` |
 | erro | text NULL | |
 
@@ -809,7 +809,7 @@ O desafio pede um workflow agendado que compare com o último período salvo, bu
 | **BCB** | `23 12 * * 1-5` (dias úteis, 09:23 de Brasília) | Para cada série: de `max(data)` em `silver.fato_indicador_macro` **menos 10 dias** até hoje. A sobreposição cobre feriados e eventuais correções. Sem watermark, busca desde `data_inicio_carga` de `dim_indicador`, em janelas de 5 anos. |
 | **IBGE** | `53 13 * * 1` (toda segunda, 10:53 de Brasília) | 1) Localidades completo (1 chamada; se nada mudou, o hash descarta). 2) Para cada agregado (6579, 4709, 5938, 7060), `GET /periodos` comparado com o último período já salvo na silver (`max(ano)` em `fato_indicador_municipal`; `max(data)` do IPCA em `fato_indicador_macro`): busca só os **períodos novos + o último período já carregado** (pega revisões do IBGE). Sem período novo, nenhuma chamada de dados é feita (nem `/metadados`). Sem watermark na silver, o indicador cai na carga completa. |
 | **Malha** (parte do IBGE) | junto do workflow do IBGE | Depois dos agregados, `GET /api/v3/malhas/estados/{uf_id}` (§2.4) uma vez por UF da Localidades mais recente na bronze. Com `--full`: as 27 UFs (o hash descarta as iguais). Sem `--full`: **só as UFs que ainda não têm nenhuma malha** em `bronze.ibge_malhas`. Ou seja, a malha é carregada na primeira execução e depois só no `--full`; uma UF que falhou é tentada de novo na execução seguinte. Etapa `bronze / ibge_malhas`; UF com erro vira etapa `falha` com a URL e a execução fica `parcial`. |
-| **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`) e `full` (true/false). Existe **nos dois arquivos**, com o mesmo contrato: `gh workflow run ibge.yml -f full=false` roda o IBGE incremental sem precisar passar `fonte`, cujo padrão é a fonte do próprio workflow. Na execução agendada não há inputs, então vale a fonte do arquivo e `full=false`. O gatilho gravado é `manual` (`GITHUB_EVENT_NAME=workflow_dispatch`). |
+| **Manual** | `workflow_dispatch` | Parâmetros `fonte` (`bcb`/`ibge`/`todas`), `full` e `sem_coleta` (true/false; com `sem_coleta`, os outros dois são ignorados). Existe **nos dois arquivos**, com o mesmo contrato: `gh workflow run ibge.yml -f full=false` roda o IBGE incremental sem precisar passar `fonte`, cujo padrão é a fonte do próprio workflow. Na execução agendada não há inputs, então vale a fonte do arquivo e `full=false`. O gatilho gravado é `manual` (`GITHUB_EVENT_NAME=workflow_dispatch`). |
 
 Em qualquer execução com dado novo, o pipeline segue bronze → silver → gold (§1.2). Sem dado novo, a gold é reconstruída do mesmo jeito (é barata) e a execução fica registrada em `ops.execucao` com 0 linhas novas, o que serve de prova de que o agendamento está vivo.
 
@@ -817,8 +817,9 @@ Garantias:
 - **Bronze:** `ON CONFLICT DO NOTHING` pelo hash. Reexecutar no mesmo dia não duplica nada.
 - **Silver:** upsert com `IS DISTINCT FROM`. Valor igual não é reescrito.
 - **Gold:** sempre reconstruída inteira após qualquer carga (são ~5,6 mil municípios e algumas centenas de meses, leva segundos), dentro de uma transação.
-- **`--full`:** ignora watermarks e busca tudo de novo. Útil depois de mudar regra de limpeza.
-- **`modo`:** `ops.execucao.modo` guarda `incremental` (padrão) ou `full`. Série ou agregado sem watermark (silver vazia) cai na carga completa daquele indicador.
+- **`--full`:** ignora watermarks e busca tudo de novo nas APIs. Serve para pegar uma revisão antiga da fonte ou refazer a bronze. **Não é preciso depois de mudar uma regra de limpeza:** a silver relê toda a bronze a cada execução.
+- **`--sem-coleta` (issue #142):** refaz silver e gold a partir da bronze, sem chamar o IBGE nem o BCB, com as mesmas checagens, o mesmo `ROLLBACK` e o mesmo registro em `ops`. É o caminho depois de mudar uma regra ou de um problema nas camadas de cima (Contexto, Etapa 3). Não combina com `--fonte` nem `--full`; o `escopo` gravado é `todas`. Como não traz dado novo, fica fora do banner de frescor (§11). O resumo por IA roda como sempre: só chama o Groq se a entrada mudou.
+- **`modo`:** `ops.execucao.modo` guarda `incremental` (padrão), `full` ou `sem_coleta`. Série ou agregado sem watermark (silver vazia) cai na carga completa daquele indicador.
 - **Concorrência:** os dois workflows usam o mesmo `concurrency: group: pipeline` do GitHub Actions, então nunca rodam ao mesmo tempo.
 
 ---
@@ -912,7 +913,7 @@ radar-expansao/
 │   ├── ibge.yml                # cron semanal (segunda-feira)
 │   └── pipeline.yml            # passos do bcb.yml e do ibge.yml (workflow_call, §9.4)
 ├── src/
-│   ├── pipeline.py             # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
+│   ├── pipeline.py             # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full] ou --sem-coleta
 │   ├── config.py               # lê .env
 │   ├── criterios.py            # os 4 critérios e a regra do "principal motivo", para o app e o pipeline (§8)
 │   ├── conferir_app.py         # CLI: confere as páginas do app publicado num navegador headless (§9.4)
@@ -994,11 +995,11 @@ python -m ruff check src tests
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `GROQ_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
-3. Os workflows `bcb.yml` e `ibge.yml` têm a agenda, os inputs, o `concurrency`, o `timeout` e o nome que o `avisos.yml` observa. Os passos ficam num lugar só, o `pipeline.yml` (`on: workflow_call`, issue #151), que os dois chamam com `fonte`, `full`, `timeout` e os dois secrets. Ele faz checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e roda `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
+3. Os workflows `bcb.yml` e `ibge.yml` têm a agenda, os inputs, o `concurrency`, o `timeout` e o nome que o `avisos.yml` observa. Os passos ficam num lugar só, o `pipeline.yml` (`on: workflow_call`, issue #151), que os dois chamam com `fonte`, `full`, `sem_coleta`, `timeout` e os dois secrets. Ele faz checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e roda `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
    - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v7.0.1`), em versões que rodam no Node 24 (issue #121). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~111 chamadas, §6.2).
-   - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
+   - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`, `SEM_COLETA`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
    - O passo "Rodar o pipeline" tem `id: pipeline`, e o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT` (`pipeline.registrar_status_no_actions`). Com `parcial`, roda o passo **"Marcar execução parcial"**, que deixa uma anotação `::warning` na execução e é o que o `avisos.yml` procura (item 5). O nome é o contrato entre os arquivos: um teste (`test_aviso_de_parcial_casa_com_o_passo_dos_workflows`) confere que os dois dizem o mesmo.
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
@@ -1145,7 +1146,7 @@ O `ROLLBACK` também desfaz as etapas `gold / <tabela>` que os `.sql` gravaram e
 
 Os dois limites numéricos (999 milésimos e 80 dias) ficam num único `VALUES` no topo do arquivo; um teste confere que o SQL e esta seção dizem o mesmo.
 
-Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias.
+Frescor (R9): o dashboard lê `max(finalizado_em) WHERE status = 'sucesso'` e alerta se tiver mais de 7 dias. Execuções `sem_coleta` não contam, nem como sucesso nem como falha: o banner fala da data dos dados.
 
 ### 11.1 Resumo por IA (issue #40, PRD R15)
 
@@ -1192,6 +1193,7 @@ Um parágrafo por recorte que explica o ranking e o momento econômico para o di
 | Integração — SQL | Achatar fixture real do IBGE (6579 e 7060) em silver; período `AAAAMM` → data; `fn_ranking` determinística (duas chamadas, mesmo resultado); soma das contribuições = score; elegibilidade; recorte por região com `SE` (Sudeste) ≠ UF `SE` (Sergipe); um elegível → percentis 100; desempate por população e `municipio_id`; pesos lidos da tabela (`tests/test_ranking.py`, com linhas sintéticas em `gold.indicadores_municipio`) | pytest contra `TEST_DB_URL` |
 | Integração — carga incremental (§7) | Watermark semeado na silver: BCB pede desde `max(data)` − 10 dias, sem watermark desde `data_inicio_carga`; IBGE pede só os períodos novos + o último, e sem período novo chama só `/periodos` e a Localidades (a gold roda mesmo assim); `--full` ignora o watermark; duas execuções no mesmo dia gravam 0 linhas na segunda. Ponta a ponta (issue #62): duas execuções seguidas com a `10_silver/` real e nada semeado; a segunda acha o watermark na silver gravada pela primeira (IBGE pede só `2025\|2026`; BCB, a janela de 20/11 a 03/12/2026 depois de carregar até 30/11). A API falsa devolve a fixture real cortada nos períodos ou datas pedidos | pytest + `responses` com fixtures reais, contra `TEST_DB_URL` (`tests/test_incremental.py`) |
 | Integração — transação da gold | Caminho feliz: `COMMIT` e as 4 checagens com `passou = true`. Pesos com soma ≠ 1: `ROLLBACK`, gold anterior intacta, `passou = false` persistida em `ops.checagem_qualidade`, etapa `transacao_gold` e execução `parcial`. Cada checagem reprova o que deve. Arquivo fora do contrato → `falha` | pytest contra `TEST_DB_URL` (`tests/test_gold_transacao.py`, `tests/test_pipeline.py`) |
+| Integração — reprocessamento (§7) | `sem_coleta` sobre a bronze real das fixtures, sem nenhuma rota no mock: não faz requisição, desfaz um valor estragado na silver, remonta a gold e termina em `sucesso`; checagem bloqueante reprovada ainda faz `ROLLBACK`; combinações inválidas da CLI | pytest contra `TEST_DB_URL` (`tests/test_pipeline.py`) |
 | Integração — alertas da gold | Caminho feliz (8 checagens, `bloqueante = false`, todas passam) e um caso de falha por checagem (linha a menos, cobertura 99,9% no limite, mês faltando, mês corrente ausente, Selic nula, sinal incoerente, IPCA atrasado, tabelas vazias). `malha_cobre_municipios` (§6.4): UF inteira sem malha, município antigo sem malha com o recente tolerado, valor antigo que tira a tolerância, valor nulo antigo que não conta, sem fatos municipais nada tolerado, malha fora do cadastro, até 5 códigos por UF no detalhe, malha ou indicadores vazios. Reprovação não bloqueante mantém o `COMMIT` e a execução termina em `sucesso` | pytest contra `TEST_DB_URL` (`tests/test_gold_alertas.py`) |
 | Integração — data de referência | Nenhum teste lê o relógio: `tests/apoio.py::DATA_REFERENCIA` (2026-12-03) vai como `radar.data_referencia` para a silver, a gold e as checagens, e as séries sintéticas se ancoram nela. Na coleta do BCB, a mesma data entra por `pipeline.executar(data_final_bcb=...)`, que em produção não é passado e vale hoje. `contexto_macro` roda com três datas de referência (ago/2026, fev/2027, dez/2026) e o fim da série segue a data; com string vazia o fim é o mês de `current_date` | pytest contra `TEST_DB_URL` (`tests/test_gold_macro.py`) |
 | Integração — série do município | `gold.serie_municipio`: município sintético com estimativa, Censo e ano interpolado (origem e base por ano); PIB per capita e `pib_pc_uf` do último ano iguais aos de `indicadores_municipio`; ausentes NULL; reconstrução idempotente; etapa em `ops.execucao_etapa`; `radar_app` lê | pytest contra `TEST_DB_URL` (`tests/test_gold_serie_municipio.py`) |

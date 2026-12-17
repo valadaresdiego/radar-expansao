@@ -413,8 +413,10 @@ def ler_termometro() -> Termometro:
 # Execução ``rodando`` além de db.MINUTOS_EXECUCAO_TRAVADA morreu no meio (issue #84, spec.md §11). A idade é
 # medida aqui, na consulta, e não na tela: com o cache de 1 h, a tela poderia julgar travada uma execução
 # que já terminou.
+# O modo sem_coleta (issue #142) fica fora: ele refaz as contas, mas não traz dado novo das fontes.
 SQL_FRESCOR = """
-SELECT (SELECT max(finalizado_em) FROM ops.execucao WHERE status = 'sucesso') AS ultimo_sucesso_em,
+SELECT (SELECT max(finalizado_em) FROM ops.execucao
+        WHERE status = 'sucesso' AND modo <> 'sem_coleta') AS ultimo_sucesso_em,
        u.status AS ultima_status,
        u.iniciado_em AS ultima_iniciado_em,
        u.finalizado_em AS ultima_finalizado_em
@@ -422,7 +424,8 @@ FROM (SELECT 1) AS um
 LEFT JOIN LATERAL (
     SELECT CASE status WHEN 'rodando' THEN 'falha' ELSE status END AS status, iniciado_em, finalizado_em
     FROM ops.execucao
-    WHERE status <> 'rodando' OR iniciado_em < now() - make_interval(mins => %(minutos_travada)s::int)
+    WHERE (status <> 'rodando' OR iniciado_em < now() - make_interval(mins => %(minutos_travada)s::int))
+      AND modo <> 'sem_coleta'
     ORDER BY iniciado_em DESC
     LIMIT 1
 ) AS u ON true

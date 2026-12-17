@@ -327,11 +327,11 @@ def gold_sintetica(conn_teste, monkeypatch):
     return conn_teste
 
 
-def nova_execucao(conn, status, iniciado_em, finalizado_em=None):
+def nova_execucao(conn, status, iniciado_em, finalizado_em=None, modo="incremental"):
     return conn.execute(
         "INSERT INTO ops.execucao (gatilho, escopo, modo, status, iniciado_em, finalizado_em)"
-        " VALUES ('agenda', 'todas', 'incremental', %s, %s, %s) RETURNING execucao_id",
-        (status, iniciado_em, finalizado_em),
+        " VALUES ('agenda', 'todas', %s, %s, %s, %s) RETURNING execucao_id",
+        (modo, status, iniciado_em, finalizado_em),
     ).fetchone()[0]
 
 
@@ -474,6 +474,12 @@ def test_frescor_e_execucoes(gold_sintetica):
     frescor = dados.ler_frescor()
     assert frescor["ultimo_sucesso_em"] == agora - timedelta(days=3, minutes=-5)
     assert frescor["ultima_status"] == "falha"  # a "rodando" não conta
+
+    # Um reprocessamento não traz dado novo (issue #142): o banner continua com a data e o aviso da coleta.
+    nova_execucao(gold_sintetica, "sucesso", agora - timedelta(hours=1), agora, modo="sem_coleta")
+    st.cache_data.clear()
+    assert dados.ler_frescor() == frescor
+    gold_sintetica.execute("DELETE FROM ops.execucao WHERE modo = 'sem_coleta'")
 
     execucoes = dados.ler_execucoes(10)
     assert list(execucoes["status"]) == ["rodando", "falha", "sucesso"]
