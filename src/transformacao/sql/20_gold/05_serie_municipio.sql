@@ -10,14 +10,10 @@
 --                    de base das estimativas (ADR-4). AAAA = max(ano) de populacao_censo
 --   pib_per_capita   pib × 1000 / pop(ano), arredondado a 2 casas como em indicadores_municipio
 --   pib_pc_uf        Σ PIB da UF / Σ pop da UF no ano, só municípios com os dois (média ponderada, §5.2)
--- Com radar.execucao_id definido, grava a etapa gold / serie_municipio.
 
 TRUNCATE gold.serie_municipio;
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-censo_ref AS (
+WITH censo_ref AS (
     SELECT max(ano) AS ano_censo
     FROM silver.fato_indicador_municipal
     WHERE indicador = 'populacao_censo' AND valor IS NOT NULL
@@ -62,12 +58,11 @@ gravado AS (
     LEFT JOIN media_uf AS u ON u.uf_id = m.uf_id AND u.ano = x.ano
     RETURNING populacao, pib_mil_reais, pib_per_capita
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, nulos, duracao_ms)
-SELECT p.execucao_id, 'gold', 'serie_municipio', 'sucesso', t.inseridas, t.nulos,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'serie_municipio' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.nulos AS nulos
+FROM (
     SELECT count(*)::int AS inseridas,
            jsonb_build_object(
                'populacao',      count(*) FILTER (WHERE populacao IS NULL),
@@ -75,5 +70,4 @@ CROSS JOIN (
                'pib_per_capita', count(*) FILTER (WHERE pib_per_capita IS NULL)
            ) AS nulos
     FROM gravado
-) AS t
-WHERE p.execucao_id IS NOT NULL;
+) AS t;

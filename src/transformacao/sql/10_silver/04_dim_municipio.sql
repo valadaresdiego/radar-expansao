@@ -4,10 +4,7 @@
 -- Município que some da API não é apagado: os fatos dependem dele pela FK.
 -- atualizado_em só muda quando algum campo mudou.
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-ultima AS (
+WITH ultima AS (
     SELECT payload
     FROM bronze.ibge_localidades
     ORDER BY coletado_em DESC, id DESC
@@ -36,14 +33,12 @@ upsert AS (
           IS DISTINCT FROM (EXCLUDED.nome, EXCLUDED.uf_id, EXCLUDED.mesorregiao_id)
     RETURNING (xmax = 0) AS inserida  -- xmax = 0: linha nova; senão, atualizada
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, linhas_atualizadas, duracao_ms)
-SELECT p.execucao_id, 'silver', 'dim_municipio', 'sucesso', t.inseridas, t.atualizadas,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'dim_municipio' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.atualizadas AS linhas_atualizadas
+FROM (
     SELECT count(*) FILTER (WHERE inserida)::int     AS inseridas,
            count(*) FILTER (WHERE NOT inserida)::int AS atualizadas
     FROM upsert
-) AS t
-WHERE p.execucao_id IS NOT NULL;
+) AS t;

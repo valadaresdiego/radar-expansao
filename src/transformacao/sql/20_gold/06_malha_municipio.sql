@@ -9,12 +9,8 @@
 -- e essa trava grava WAL nas ~5.570 linhas mesmo sem mudança.
 -- Município sem geometria na silver não entra (não há o que desenhar); o mapa o trata como
 -- "sem malha". Sem malha na silver, a tabela fica vazia e o app avisa.
--- Com radar.execucao_id definido, grava a etapa em ops.execucao_etapa (spec.md §11).
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-desejadas AS (
+WITH desejadas AS (
     SELECT g.municipio_id, m.nome, u.sigla AS uf_sigla, r.sigla AS regiao_sigla, g.geometria
     FROM silver.dim_malha_municipio AS g
     JOIN silver.dim_municipio AS m ON m.municipio_id = g.municipio_id
@@ -48,11 +44,9 @@ contagem AS (
            (SELECT count(*) FROM atualizadas)::int AS atualizadas,
            (SELECT count(*) FROM apagadas)::int    AS apagadas
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, linhas_atualizadas, duracao_ms, detalhe)
-SELECT p.execucao_id, 'gold', 'malha_municipio', 'sucesso', c.inseridas, c.atualizadas,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int,
-       CASE WHEN c.apagadas > 0 THEN c.apagadas || ' removida(s): sem geometria na silver' END
-FROM parametros AS p
-CROSS JOIN contagem AS c
-WHERE p.execucao_id IS NOT NULL;
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'malha_municipio' AS tabela,
+       c.inseridas AS linhas_inseridas,
+       c.atualizadas AS linhas_atualizadas,
+       CASE WHEN c.apagadas > 0 THEN c.apagadas || ' removida(s): sem geometria na silver' END AS detalhe
+FROM contagem AS c;

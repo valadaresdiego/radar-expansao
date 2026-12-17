@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from src.transformacao import runner
+from tests.apoio import nova_execucao
 
 
 class ConexaoFalsa:
@@ -342,3 +343,57 @@ def test_coletar_checagens_erro_de_sql_diz_o_arquivo(conn_teste, tmp_path):
 
 def test_coletar_checagens_sem_arquivos_devolve_vazio(tmp_path):
     assert runner.coletar_checagens(ConexaoFalsa(), criar_pasta(tmp_path, {}), "gold_") == []
+
+
+# --- etapas: métricas devolvidas pelos .sql (issue #152) --------------------------
+
+
+def pasta_de_etapa(tmp_path, nome: str, sql: str):
+    pasta = tmp_path / nome
+    pasta.mkdir()
+    (pasta / "01_x.sql").write_text(sql, encoding="utf-8")
+    return pasta
+
+
+METRICAS = (
+    "CREATE TEMP TABLE x ON COMMIT DROP AS SELECT 1 AS a; SELECT a FROM x;"  # não é métrica: não começa por tabela
+    " SELECT 'primeira' AS tabela, 3 AS linhas_inseridas, jsonb_build_object('a', 2) AS nulos;"
+    " SELECT 'segunda' AS tabela, 1 AS linhas_atualizadas, 4 AS linhas_descartadas, 'motivo' AS detalhe;"
+)
+
+
+@pytest.mark.parametrize(("pasta", "camada"), [("10_silver", "silver"), ("20_gold", "gold")])
+def test_metricas_viram_etapas(conn_teste, tmp_path, pasta, camada):
+    execucao_id = nova_execucao(conn_teste)
+    runner.executar_pasta(conn_teste, pasta_de_etapa(tmp_path, pasta, METRICAS), {"execucao_id": execucao_id})
+    etapas = conn_teste.execute(
+        "SELECT camada, tabela, status, linhas_inseridas, linhas_atualizadas, linhas_descartadas, nulos, detalhe,"
+        " duracao_ms IS NOT NULL FROM ops.execucao_etapa WHERE execucao_id = %s ORDER BY id",
+        (execucao_id,),
+    ).fetchall()
+    assert etapas == [
+        (camada, "primeira", "sucesso", 3, 0, 0, {"a": 2}, None, True),
+        (camada, "segunda", "sucesso", 0, 1, 4, None, "motivo", True),
+    ]
+
+
+def test_sem_execucao_id_as_metricas_sao_ignoradas(conn_teste, tmp_path):
+    antes = conn_teste.execute("SELECT count(*) FROM ops.execucao_etapa").fetchone()
+    runner.executar_pasta(conn_teste, pasta_de_etapa(tmp_path, "10_silver", METRICAS))
+    assert conn_teste.execute("SELECT count(*) FROM ops.execucao_etapa").fetchone() == antes
+
+
+def test_metrica_com_coluna_desconhecida_e_erro(conn_teste, tmp_path):
+    pasta = pasta_de_etapa(tmp_path, "20_gold", "SELECT 'x' AS tabela, 1 AS linhas")
+    with pytest.raises(runner.ErroExecucaoSql, match="01_x.sql.*linhas"):
+        runner.executar_pasta(conn_teste, pasta, {"execucao_id": nova_execucao(conn_teste)})
+
+
+def test_toda_tabela_carregada_devolve_metricas():
+    """Um .sql novo de silver ou gold sem as métricas sumiria da página Status; e só o runner grava etapa."""
+    for pasta in runner.CAMADAS:
+        for arquivo in runner.listar_arquivos(pasta):
+            sql = arquivo.read_text(encoding="utf-8")
+            assert "ops.execucao_etapa\n" not in sql and "INSERT INTO ops." not in sql, arquivo.name
+            if arquivo.name != "90_estatisticas.sql":
+                assert " AS tabela,\n" in sql, arquivo.name

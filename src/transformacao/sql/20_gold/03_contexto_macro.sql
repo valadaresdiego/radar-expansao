@@ -6,13 +6,11 @@
 -- não nula; dolar_media = média das cotações não nulas; IPCA = valor do mês (data = dia 1).
 -- Mês sem valor vira NULL, nunca zero. Indicadores pelo nome (chaves de dim_indicador).
 -- "Mês corrente" = mês de radar.data_referencia (spec.md §4); sem o parâmetro, current_date.
--- Com radar.execucao_id definido, grava a etapa em ops.execucao_etapa (spec.md §11).
 
 TRUNCATE gold.contexto_macro;
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
-           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
+    SELECT coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 fatos AS (
     SELECT c.inicio_mes, c.dia_util, f.indicador, f.data, f.valor
@@ -62,18 +60,14 @@ gravadas AS (
     LEFT JOIN ipca      AS i  ON i.inicio_mes  = m.mes
     RETURNING *
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, nulos, duracao_ms)
-SELECT p.execucao_id, 'gold', 'contexto_macro', 'sucesso', count(g.mes)::int,
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'contexto_macro' AS tabela,
+       count(g.mes)::int AS linhas_inseridas,
        jsonb_build_object(
-           'selic_meta',    count(*) FILTER (WHERE g.mes IS NOT NULL AND g.selic_meta IS NULL),
-           'dolar_fim_mes', count(*) FILTER (WHERE g.mes IS NOT NULL AND g.dolar_fim_mes IS NULL),
-           'dolar_media',   count(*) FILTER (WHERE g.mes IS NOT NULL AND g.dolar_media IS NULL),
-           'ipca_mensal',   count(*) FILTER (WHERE g.mes IS NOT NULL AND g.ipca_mensal IS NULL),
-           'ipca_12m',      count(*) FILTER (WHERE g.mes IS NOT NULL AND g.ipca_12m IS NULL)
-       ),
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-LEFT JOIN gravadas AS g ON true
-WHERE p.execucao_id IS NOT NULL
-GROUP BY p.execucao_id;
+           'selic_meta',    count(*) FILTER (WHERE g.selic_meta IS NULL),
+           'dolar_fim_mes', count(*) FILTER (WHERE g.dolar_fim_mes IS NULL),
+           'dolar_media',   count(*) FILTER (WHERE g.dolar_media IS NULL),
+           'ipca_mensal',   count(*) FILTER (WHERE g.ipca_mensal IS NULL),
+           'ipca_12m',      count(*) FILTER (WHERE g.ipca_12m IS NULL)
+       ) AS nulos
+FROM gravadas AS g;

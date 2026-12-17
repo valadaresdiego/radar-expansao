@@ -7,11 +7,9 @@
 -- (algoritmo de Meeus/Jones/Butcher), sem lista de anos. dia_util = segunda a sexta e feriado IS NULL.
 -- Consciência Negra (20/nov) só vale a partir de 2024 (Lei 14.759/2023). Feriado em fim de semana
 -- também é registrado. O upsert atualiza linhas antigas (calendário sem feriados) só se algo mudou.
--- Com radar.execucao_id definido, grava a etapa em ops.execucao_etapa (spec.md §11).
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
-           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
+    SELECT coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 dias AS (
     SELECT d::date AS data
@@ -104,14 +102,12 @@ upsert AS (
            EXCLUDED.inicio_mes, EXCLUDED.dia_semana, EXCLUDED.dia_util, EXCLUDED.feriado)
     RETURNING (xmax = 0) AS inserida  -- xmax = 0: linha nova; senão, atualizada
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, linhas_atualizadas, duracao_ms)
-SELECT p.execucao_id, 'silver', 'dim_calendario', 'sucesso', t.inseridas, t.atualizadas,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'dim_calendario' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.atualizadas AS linhas_atualizadas
+FROM (
     SELECT count(*) FILTER (WHERE inserida)::int     AS inseridas,
            count(*) FILTER (WHERE NOT inserida)::int AS atualizadas
     FROM upsert
-) AS t
-WHERE p.execucao_id IS NOT NULL;
+) AS t;

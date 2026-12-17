@@ -18,20 +18,17 @@
 --    demais -> Expandir com cautela. data_referencia = maior data_referencia dos sinais (a data
 --    mais recente de qualquer sinal); sem nenhum dado, radar.data_referencia (sem o parâmetro, current_date; a PK não aceita NULL).
 -- 5. Indicadores pelo nome em silver.dim_indicador; nenhum código de série neste arquivo.
--- 6. Com radar.execucao_id definido, grava uma linha em ops.execucao_etapa por tabela.
+-- 6. Cada comando termina com as métricas da sua tabela: são duas etapas neste arquivo.
 
 TRUNCATE gold.termometro_sinal, gold.termometro_veredito;
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
 -- Limiares: único lugar a mexer na calibração (spec.md §5.6, §14). Calibrados com o histórico desde
 -- 2019 (issue #23, src/transformacao/analise/calibracao_termometro.sql): IPCA passou de ±0,10 para ±0,25.
 -- teto_favoravel (NULL = sem teto): nível, em %, acima do qual o sinal não pode ser favorável. No IPCA é
 -- o teto da meta de inflação (3% + 1,5 p.p.); se o CMN mudar a meta, ajuste aqui.
 -- indicador = nome do sinal; indicador_fonte = nome em silver.dim_indicador;
 -- comparacao: 'dif' (p.p.) ou 'pct' (%); meses = intervalo da base.
-limiares (indicador, indicador_fonte, comparacao, meses, unidade, limite_favoravel, limite_desfavoravel, teto_favoravel) AS (
+WITH limiares (indicador, indicador_fonte, comparacao, meses, unidade, limite_favoravel, limite_desfavoravel, teto_favoravel) AS (
     VALUES
         ('selic',    'selic_meta', 'dif', 12, 'p.p.', -0.50::numeric,  0.50::numeric, NULL::numeric),
         ('ipca_12m', 'ipca_12m',   'dif',  3, 'p.p.', -0.25::numeric,  0.25::numeric, 4.50::numeric),
@@ -126,21 +123,17 @@ ins AS (
     FROM final
     RETURNING sinal
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, nulos, duracao_ms)
-SELECT p.execucao_id, 'gold', 'termometro_sinal', 'sucesso', r.total,
-       jsonb_build_object('sinal', r.sem_sinal),
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'termometro_sinal' AS tabela,
+       r.total AS linhas_inseridas,
+       jsonb_build_object('sinal', r.sem_sinal) AS nulos
+FROM (
     SELECT count(*)::int AS total, count(*) FILTER (WHERE sinal IS NULL)::int AS sem_sinal
     FROM ins
-) AS r
-WHERE p.execucao_id IS NOT NULL;
+) AS r;
 
 WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id,
-           coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
+    SELECT coalesce(nullif(current_setting('radar.data_referencia', true), '')::date, current_date) AS data_referencia
 ),
 contagem AS (
     SELECT max(data_referencia)                                  AS data_referencia,
@@ -163,10 +156,7 @@ ins AS (
     CROSS JOIN parametros AS p
     RETURNING veredito
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, duracao_ms)
-SELECT p.execucao_id, 'gold', 'termometro_veredito', 'sucesso', r.total,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (SELECT count(*)::int AS total FROM ins) AS r
-WHERE p.execucao_id IS NOT NULL;
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'termometro_veredito' AS tabela,
+       r.total AS linhas_inseridas
+FROM (SELECT count(*)::int AS total FROM ins) AS r;

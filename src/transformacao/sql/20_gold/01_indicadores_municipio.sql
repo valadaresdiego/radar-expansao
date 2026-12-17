@@ -24,14 +24,10 @@
 -- pib_pc_uf = Σ PIB / Σ pop(N) da UF, só com municípios que têm os dois. acima_media_uf e pib_pc_alto
 -- comparam o pib_per_capita já arredondado (o que a tela mostra); P75 nacional = percentile_cont(0.75)
 -- sobre os não nulos. pib_per_capita NULL → os dois booleanos NULL.
--- Com radar.execucao_id definido, grava a etapa gold / indicadores_municipio (linhas e nulos por indicador).
 
 TRUNCATE gold.indicadores_municipio;
 
-WITH parametros AS (
-    SELECT nullif(current_setting('radar.execucao_id', true), '')::uuid AS execucao_id
-),
-anos AS (
+WITH anos AS (
     SELECT max(ano) FILTER (WHERE indicador = 'populacao_estimada') AS ano_pop,
            max(ano) FILTER (WHERE indicador = 'populacao_censo')    AS ano_censo,
            max(ano) FILTER (WHERE indicador = 'pib')                AS ano_pib
@@ -176,12 +172,11 @@ gravado AS (
     ) AS motivo
     RETURNING populacao, pib_per_capita, cagr_pop_pct, cresc_real_pib_pc_pct
 )
-INSERT INTO ops.execucao_etapa
-    (execucao_id, camada, tabela, status, linhas_inseridas, nulos, duracao_ms)
-SELECT p.execucao_id, 'gold', 'indicadores_municipio', 'sucesso', t.inseridas, t.nulos,
-       round(extract(epoch FROM clock_timestamp() - statement_timestamp()) * 1000)::int
-FROM parametros AS p
-CROSS JOIN (
+-- Métricas da etapa: o runner as grava em ops.execucao_etapa (spec.md §4).
+SELECT 'indicadores_municipio' AS tabela,
+       t.inseridas AS linhas_inseridas,
+       t.nulos AS nulos
+FROM (
     SELECT count(*)::int AS inseridas,
            jsonb_build_object(
                'populacao',             count(*) FILTER (WHERE populacao IS NULL),
@@ -190,5 +185,4 @@ CROSS JOIN (
                'cresc_real_pib_pc_pct', count(*) FILTER (WHERE cresc_real_pib_pc_pct IS NULL)
            ) AS nulos
     FROM gravado
-) AS t
-WHERE p.execucao_id IS NOT NULL;
+) AS t;
