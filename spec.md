@@ -320,6 +320,8 @@ Detalhes da DDL (`03_bronze.sql`): todas as colunas comuns e as colunas de parti
 ### 3.3 Silver (modelo estrela, limpa e tipada)
 A silver segue o modelo estrela pedido no desafio (Etapa 4): **dimensões** de região, estado, município e calendário (mais um catálogo de indicadores) e **dois fatos**: indicadores municipais e indicadores macroeconômicos.
 
+**A geografia fica normalizada de propósito.** O fato municipal aponta para `dim_municipio`, que aponta para `dim_uf`, que aponta para `dim_regiao`: nesse eixo o modelo é um floco de neve, e não uma estrela pura. Assim o nome e a sigla de cada UF e região existem numa linha só, com FK, e o enunciado pede as três dimensões. Quem consome não paga os joins: a gold desnormaliza (`uf_sigla`, `regiao_sigla` e `regiao_nome` em `gold.indicadores_municipio`).
+
 ```mermaid
 erDiagram
     DIM_REGIAO ||--o{ DIM_UF : ""

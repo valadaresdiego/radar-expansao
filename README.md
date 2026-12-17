@@ -105,7 +105,7 @@ flowchart LR
 | Camada | O que guarda |
 |---|---|
 | **bronze** | A resposta inteira de cada chamada em `jsonb`, com fonte, endpoint, parâmetros, data da coleta e hash. Append-only: nada é apagado nem alterado. |
-| **silver** | Modelo estrela: dimensões de região, UF, município, calendário e indicador; fatos municipais e macro em formato longo (uma linha por chave e indicador). Ausentes (`-`, `...`) viram `NULL`, nunca zero. |
+| **silver** | Modelo estrela: dimensões de região, UF, município, calendário e indicador; fatos municipais e macro em formato longo (uma linha por chave e indicador). A geografia fica normalizada (município → UF → região), para cada nome ter uma fonte só; a gold desnormaliza. Ausentes (`-`, `...`) viram `NULL`, nunca zero. |
 | **gold** | Tabelas prontas para o dashboard: `indicadores_municipio`, `ranking_expansao`, `contexto_macro`, `termometro_sinal`, `termometro_veredito`, `serie_municipio`, `malha_municipio` e `resumo_ia`. |
 | **ops** | Cada execução, cada etapa (linhas, nulos, duração) e cada checagem de qualidade. |
 
