@@ -7,7 +7,7 @@ numa transação desfeita no fim.
 """
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from decimal import Decimal
 
 import psycopg
@@ -20,7 +20,7 @@ from src.ingestao import http
 from src.ingestao.http import ErroColeta
 from src.resumo_ia import ErroResumo, Prompt
 from src.transformacao import runner
-from tests.apoio import nova_execucao
+from tests.apoio import conectar_teste, nova_execucao
 
 URL = resumo_ia.API_URL
 CHAVE = "chave-falsa-de-teste"
@@ -784,7 +784,7 @@ def test_executar_registra_etapa_e_checagem_aprovada(gold, mock_http, sessao, mo
     assert (camada, status, inseridas) == ("gold", "sucesso", 4)
     assert "4 gerado(s)" in detalhe and "2 sem elegíveis" in detalhe and "prompt v2" in detalhe
     assert checagens(gold, execucao_id) == [("gold", "resumo_ia_numeros", False, True, None)]
-    # gerado_em é o instante de cada resumo (clock_timestamp), não o início da transação do passo (#99).
+    # gerado_em é o instante de cada resumo (clock_timestamp), não o início da transação (#99).
     instantes = [r[0] for r in gold.execute("SELECT gerado_em FROM gold.resumo_ia")]
     assert len(set(instantes)) == len(instantes) == 4
     inicio = gold.execute("SELECT now()").fetchone()[0]
@@ -827,14 +827,78 @@ def test_erro_inesperado_nao_derruba_o_passo(gold, monkeypatch):
 
 
 def test_erro_de_sql_no_resumo_nao_envenena_a_transacao_de_quem_chama(gold, monkeypatch):
-    """Um erro de SQL dentro do passo é desfeito no savepoint: a falha é registrada e a conexão segue usável."""
+    """Um erro de SQL antes do primeiro recorte é desfeito no savepoint: a falha é registrada e a conexão segue usável."""
     monkeypatch.setenv("GROQ_API_KEY", CHAVE)
-    monkeypatch.setattr(resumo_ia, "gerar_resumos", lambda conn, *a, **k: conn.execute("SELECT * FROM tabela_que_nao_existe"))
+    monkeypatch.setattr(resumo_ia, "listar_recortes", lambda conn: conn.execute("SELECT * FROM tabela_que_nao_existe"))
     execucao_id = nova_execucao(gold)
     assert resumo_ia.executar(gold, execucao_id) is None
     [(_, status, _, detalhe)] = etapas_resumo(gold, execucao_id)
     assert status == "falha" and "UndefinedTable" in detalhe
     assert gold.execute("SELECT 1").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("onde", ["_gravar", "montar_entrada"])
+def test_erro_de_sql_num_recorte_nao_perde_os_outros(gold, mock_http, sessao, monkeypatch, onde):
+    """Issue #141: o segundo recorte quebra no banco; o primeiro já está gravado e os outros seguem."""
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
+    simular_api(mock_http)
+    original = getattr(resumo_ia, onde)
+
+    def quebrar_no_segundo(conn, tipo, recorte, *args):
+        if recorte == "SE":
+            conn.execute("SELECT * FROM tabela_que_nao_existe")
+        return original(conn, tipo, recorte, *args)
+
+    monkeypatch.setattr(resumo_ia, onde, quebrar_no_segundo)
+    execucao_id = nova_execucao(gold)
+    resultado = resumo_ia.executar(gold, execucao_id, sessao=sessao)
+    assert resultado.gerados == 3 and list(resultado.falhas_banco) == ["regiao:SE"]
+    assert set(resumos(gold)) == RECORTES_COM_RANKING - {"SE"}
+    [(_, status, inseridas, detalhe)] = etapas_resumo(gold, execucao_id)
+    assert (status, inseridas) == ("falha", 3)
+    assert "erro no banco: regiao:SE (UndefinedTable" in detalhe
+
+
+def test_sem_transacao_aberta_durante_a_chamada_a_api(banco_teste, mock_http, sessao, monkeypatch):
+    """Issue #141: a conexão do pipeline (autocommit) está ociosa enquanto o Groq responde; só a gravação
+    abre transação. Nada é gravado de verdade: a entrada, a gravação e o registro em ops são falsos."""
+    entrada = {"recorte": {"tipo": "uf", "nome": "MG"}, "ranking": []}
+    monkeypatch.setenv("GROQ_API_KEY", CHAVE)
+    monkeypatch.setattr(resumo_ia, "listar_recortes", lambda conn: [("brasil", "BR"), ("uf", "MG")])
+    monkeypatch.setattr(resumo_ia, "montar_entrada", lambda conn, tipo, recorte: entrada)
+    monkeypatch.setattr(resumo_ia, "registrar_resultado", lambda *a: None)
+    na_chamada, na_gravacao = [], []
+    with conectar_teste(banco_teste) as conn:
+        conn.autocommit = True  # como o pipeline abre
+
+        def responder(entrada, corpo):
+            na_chamada.append(conn.info.transaction_status.name)
+            return "Sem números."
+
+        simular_api(mock_http, gerar=responder)
+        monkeypatch.setattr(resumo_ia, "_gravar", lambda conn, *a: na_gravacao.append(conn.info.transaction_status.name))
+        resultado = resumo_ia.executar(conn, None, sessao=sessao)
+    assert resultado.gerados == 2
+    assert na_chamada == ["IDLE", "IDLE"] and na_gravacao == ["INTRANS", "INTRANS"]
+
+
+def test_conexao_que_cai_interrompe_sem_gastar_chamadas(mock_http, sessao, monkeypatch):
+    class ConexaoCaida:
+        closed = False
+
+        def transaction(self):
+            return nullcontext()
+
+    conn = ConexaoCaida()
+
+    def cair(*args):
+        conn.closed = True
+        raise psycopg.OperationalError("server closed the connection")
+
+    monkeypatch.setattr(resumo_ia, "listar_recortes", lambda conn: [("brasil", "BR"), ("uf", "MG"), ("uf", "SP")])
+    monkeypatch.setattr(resumo_ia, "montar_entrada", cair)
+    resultado = resumo_ia.gerar_resumos(conn, CHAVE, modelo="m", prompt=PROMPT, sessao=sessao)
+    assert list(resultado.falhas_banco) == ["brasil:BR"] and "conexão" in resultado.interrompido
 
 
 def test_pipeline_com_api_fora_nao_muda_o_status_da_execucao(gold, mock_http, monkeypatch):
