@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
+import psycopg
 import pytest
 import streamlit as st
 from psycopg.types.numeric import FloatLoader
@@ -200,23 +201,50 @@ def test_montar_registro_troca_nan_por_none():
     assert dados.montar_registro(df) == {"a": 1.5, "b": None, "c": None}
 
 
-def test_conectar_app_usa_a_url_do_app(monkeypatch):
-    urls = []
-
-    class ConexaoFalsa:
-        read_only = False
-
-        class adapters:
-            @staticmethod
-            def register_loader(tipo, loader):
-                urls.append(("loader", tipo, loader))
-
+def test_pool_usa_a_url_do_app(monkeypatch):
+    criados = []
     monkeypatch.setenv("SUPABASE_DB_URL_APP", "postgresql://radar_app:x@host:5432/banco")
-    monkeypatch.setattr(dados.db, "conectar", lambda url, **kw: urls.append(url) or ConexaoFalsa())
-    conn = dados.conectar_app()
-    assert urls[0] == "postgresql://radar_app:x@host:5432/banco"
-    assert conn.read_only is True
-    assert ("loader", "numeric", FloatLoader) in urls
+    monkeypatch.setattr(dados, "ConnectionPool", PoolFalso := type("PoolFalso", (), {
+        "check_connection": None, "__init__": lambda self, url, **opcoes: criados.append((url, opcoes)),
+    }))  # fmt: skip
+    assert isinstance(dados.abrir_pool.__wrapped__(), PoolFalso)
+    [(url, opcoes)] = criados
+    assert url == "postgresql://radar_app:x@host:5432/banco"
+    assert opcoes["configure"] is dados.configurar_conexao and opcoes["min_size"] == 0
+
+
+@pytest.fixture
+def pool_real(banco_teste, monkeypatch):
+    """O pool de verdade no banco de teste. As consultas não leem tabela: nada depende do que está gravado."""
+    monkeypatch.setenv("SUPABASE_DB_URL_APP", banco_teste)
+    dados.abrir_pool.clear()
+    yield dados.abrir_pool()
+    dados.abrir_pool().close()
+    dados.abrir_pool.clear()
+
+
+def pid_da_conexao() -> int:
+    return int(dados.executar_consulta("SELECT pg_backend_pid() AS pid").at[0, "pid"])
+
+
+def test_consultas_reusam_a_conexao_somente_leitura(pool_real):
+    assert pid_da_conexao() == pid_da_conexao()
+    lido = dados.executar_consulta("SELECT current_setting('transaction_read_only') AS leitura, 1.5::numeric AS n")
+    assert lido.at[0, "leitura"] == "on" and isinstance(lido.at[0, "n"], float)
+
+
+def test_conexao_que_cai_e_refeita_sem_erro(pool_real, banco_teste):
+    antes = pid_da_conexao()
+    with psycopg.connect(banco_teste, autocommit=True) as outra:  # o servidor derruba a conexão parada no pool
+        assert outra.execute("SELECT pg_terminate_backend(%s)", (antes,)).fetchone() == (True,)
+    assert pid_da_conexao() != antes
+
+
+def test_consulta_com_erro_nao_estraga_a_conexao(pool_real):
+    antes = pid_da_conexao()
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        dados.executar_consulta("SELECT * FROM tabela_que_nao_existe")
+    assert pid_da_conexao() == antes
 
 
 # --- Com banco: todas as consultas como radar_app --------------------------------------------

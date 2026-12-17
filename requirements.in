@@ -6,6 +6,7 @@
 streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
 pandas
 plotly
+psycopg-pool  # conexão reusada entre as consultas do app (issue #150)
 
 # Testes e lint
 pytest
