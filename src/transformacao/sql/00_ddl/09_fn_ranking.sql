@@ -7,6 +7,8 @@
 -- porque 'SE' é Sergipe (UF) e também Sudeste (região).
 --
 -- Elegibilidade (§5.3), nesta ordem: recorte → populacao BETWEEN p_pop_min AND p_pop_max → dados_suficientes.
+-- p_pop_min e p_pop_max NULL = faixa padrão da vertical em gold.faixa_ranking; nenhum limite escrito aqui.
+-- Vertical sem faixa e limite não informado → nenhuma linha.
 -- Nota de cada critério (§5.4): percent_rank() × 100 dentro do conjunto elegível; com um único
 -- elegível o percent_rank dá 0, então vira 100.
 -- Pesos: vêm de gold.fn_pesos_ranking(p_vertical, p_pesos); nenhum peso escrito aqui. Sem p_pesos, lê
@@ -96,8 +98,8 @@ COMMENT ON FUNCTION gold.fn_pesos_ranking(text, jsonb) IS
 CREATE OR REPLACE FUNCTION gold.fn_ranking(
     p_uf       text DEFAULT NULL,
     p_regiao   text DEFAULT NULL,
-    p_pop_min  int  DEFAULT 100000,
-    p_pop_max  int  DEFAULT 500000,
+    p_pop_min  int  DEFAULT NULL,
+    p_pop_max  int  DEFAULT NULL,
     p_vertical text DEFAULT 'academia',
     p_pesos    jsonb DEFAULT NULL
 )
@@ -123,13 +125,18 @@ AS $fn$
 WITH pesos AS (
     SELECT * FROM gold.fn_pesos_ranking(p_vertical, p_pesos)
 ),
+faixa AS (  -- o limite não informado vem da faixa padrão da vertical
+    SELECT coalesce(p_pop_min, (SELECT f.pop_min FROM gold.faixa_ranking AS f WHERE f.vertical = p_vertical)) AS pop_min,
+           coalesce(p_pop_max, (SELECT f.pop_max FROM gold.faixa_ranking AS f WHERE f.vertical = p_vertical)) AS pop_max
+),
 elegiveis AS (
     SELECT im.municipio_id, im.nome, im.uf_sigla, im.regiao_sigla, im.populacao,
            im.pib_per_capita, im.cagr_pop_pct, im.cresc_real_pib_pc_pct
     FROM gold.indicadores_municipio AS im
+    CROSS JOIN faixa AS fx
     WHERE (p_uf IS NULL OR im.uf_sigla = p_uf)
       AND (p_regiao IS NULL OR im.regiao_sigla = p_regiao)
-      AND im.populacao BETWEEN p_pop_min AND p_pop_max
+      AND im.populacao BETWEEN fx.pop_min AND fx.pop_max
       AND im.dados_suficientes
 ),
 percentis AS (

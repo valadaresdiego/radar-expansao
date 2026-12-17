@@ -1,8 +1,7 @@
 """Camada de dados do dashboard: todas as leituras do app passam por aqui (spec.md §8, issue #24).
 
 Regras:
-- Lê só ``gold`` e ``ops`` (e o catálogo ``pg_proc`` para a faixa padrão do ranking). Nunca
-  ``bronze``/``silver``: a role ``radar_app`` nem tem acesso (spec.md §13.2).
+- Lê só ``gold`` e ``ops``. Nunca ``bronze``/``silver``: a role ``radar_app`` nem tem acesso (spec.md §13.2).
 - Conexão por ``config.ler_db_url_app()`` (``SUPABASE_DB_URL_APP``), em transação ``READ ONLY``.
 - Toda consulta é parametrizada (``%(nome)s``); nenhum valor vindo da tela entra no texto do SQL.
 - Toda função pública tem ``st.cache_data(ttl=3600)``: a gold muda no máximo uma vez por dia.
@@ -158,16 +157,7 @@ JOIN gold.indicadores_municipio AS i ON i.municipio_id = r.municipio_id
 ORDER BY r.posicao
 """
 
-# DEFAULTs de gold.fn_ranking: 'NULL::text, NULL::text, <pop_min>, <pop_max>, ''academia''::text, NULL::jsonb'.
-# Mesma leitura da checagem ranking_recortes_elegiveis (gold_01_bloqueantes.sql): a faixa padrão
-# existe num lugar só, a assinatura da função.
-SQL_FAIXA_PADRAO = """
-SELECT split_part(d, ', ', 3)::int AS pop_min,
-       split_part(d, ', ', 4)::int AS pop_max
-FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
-      FROM pg_proc
-      WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure) AS f
-"""
+SQL_FAIXA_PADRAO = "SELECT pop_min, pop_max FROM gold.faixa_ranking WHERE vertical = %(vertical)s"
 
 SQL_SEM_DADOS = """
 SELECT municipio_id, nome, uf_sigla, regiao_sigla, populacao, ano_populacao, motivo_exclusao
@@ -198,8 +188,8 @@ ORDER BY array_position(ARRAY['uf', 'regiao', 'brasil'], r.recorte_tipo)
 
 @st.cache_data(ttl=TTL_CACHE_SEGUNDOS, show_spinner=False)
 def ler_faixa_padrao() -> tuple[int, int]:
-    """``(pop_min, pop_max)`` padrão do ranking, lidos dos DEFAULTs de ``gold.fn_ranking``."""
-    df = executar_consulta(SQL_FAIXA_PADRAO)
+    """``(pop_min, pop_max)`` padrão do ranking, de ``gold.faixa_ranking``, a mesma de ``gold.fn_ranking``."""
+    df = executar_consulta(SQL_FAIXA_PADRAO, {"vertical": VERTICAL_PADRAO})
     return int(df.at[0, "pop_min"]), int(df.at[0, "pop_max"])
 
 

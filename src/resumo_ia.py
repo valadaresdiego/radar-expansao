@@ -151,15 +151,7 @@ SELECT max(ano_populacao) AS ano_populacao, max(ano_pib) AS ano_pib,
 FROM gold.indicadores_municipio
 """
 
-# Mesma leitura da faixa padrão que o app faz (src/app/dados.py): os DEFAULTs de gold.fn_ranking.
-SQL_FAIXA_PADRAO = """
-SELECT split_part(d, ', ', 3)::int AS pop_min,
-       split_part(d, ', ', 4)::int AS pop_max
-FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
-      FROM pg_proc
-      WHERE oid = 'gold.fn_ranking(text, text, int, int, text, jsonb)'::regprocedure) AS f
-"""
-
+SQL_FAIXA_PADRAO = "SELECT pop_min, pop_max FROM gold.faixa_ranking WHERE vertical = %(vertical)s"
 SQL_PESOS = "SELECT criterio, peso FROM gold.pesos_ranking WHERE vertical = %(vertical)s ORDER BY criterio"
 SQL_NOME_REGIAO = "SELECT max(regiao_nome) AS nome FROM gold.indicadores_municipio WHERE regiao_sigla = %(sigla)s"
 SQL_SINAIS = "SELECT indicador, sinal FROM gold.termometro_sinal ORDER BY indicador"
@@ -231,7 +223,7 @@ def montar_entrada(conn: psycopg.Connection, recorte_tipo: str, recorte: str) ->
         return None
     elegiveis = _consultar(conn, SQL_ELEGIVEIS, parametros)[0]["n"]
     referencia = _consultar(conn, SQL_REFERENCIA)[0]
-    faixa = _consultar(conn, SQL_FAIXA_PADRAO)[0]
+    faixa = _consultar(conn, SQL_FAIXA_PADRAO, {"vertical": VERTICAL})[0]
     if recorte_tipo == "brasil":
         nome = "Brasil"
     elif recorte_tipo == "regiao":

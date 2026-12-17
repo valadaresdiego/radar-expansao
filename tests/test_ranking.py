@@ -136,6 +136,20 @@ def test_faixa_e_parametro(indicadores):
     assert ids(ranking(indicadores, p_uf="DF", p_pop_max=3000000)) == [BRASILIA]
 
 
+def test_faixa_padrao_vem_da_tabela(indicadores):
+    """Issue #143: sem limite informado, vale gold.faixa_ranking; cada limite pode ser informado sozinho."""
+    assert GRANDE not in ids(ranking(indicadores, p_uf="MG"))
+    indicadores.execute("UPDATE gold.faixa_ranking SET pop_max = 700000 WHERE vertical = 'academia'")
+    assert GRANDE in ids(ranking(indicadores, p_uf="MG"))
+    assert ids(ranking(indicadores, p_uf="MG", p_pop_min=500000)) == [GRANDE]
+
+
+def test_vertical_sem_faixa_nao_tem_ranking(indicadores):
+    indicadores.execute("DELETE FROM gold.faixa_ranking")
+    assert ranking(indicadores) == []
+    assert ranking(indicadores, p_pop_min=100000, p_pop_max=500000) != []
+
+
 def test_regiao_se_sudeste_diferente_de_uf_se_sergipe(indicadores):
     sudeste = ranking(indicadores, p_regiao="SE")
     sergipe = ranking(indicadores, p_uf="SE")
@@ -221,8 +235,8 @@ def test_funcao_e_stable_com_a_assinatura_da_spec(indicadores):
 
     assert volatilidade == "s"
     assert argumentos == (
-        "p_uf text DEFAULT NULL::text, p_regiao text DEFAULT NULL::text, p_pop_min integer DEFAULT 100000,"
-        " p_pop_max integer DEFAULT 500000, p_vertical text DEFAULT 'academia'::text,"
+        "p_uf text DEFAULT NULL::text, p_regiao text DEFAULT NULL::text, p_pop_min integer DEFAULT NULL::integer,"
+        " p_pop_max integer DEFAULT NULL::integer, p_vertical text DEFAULT 'academia'::text,"
         " p_pesos jsonb DEFAULT NULL::jsonb"
     )
 
@@ -268,7 +282,9 @@ def test_p_pesos_ignora_a_tabela_e_a_vertical(indicadores):
 
     assert ranking(indicadores, p_uf="MG") == []
     assert len(ranking(indicadores, p_uf="MG", p_pesos=pesos)) == 3
-    assert len(ranking(indicadores, p_uf="MG", p_vertical="inexistente", p_pesos=pesos)) == 3
+    # A vertical só serve para achar a faixa padrão (issue #143): com os limites informados, ela não importa.
+    faixa = {"p_pop_min": 100000, "p_pop_max": 500000}
+    assert len(ranking(indicadores, p_uf="MG", p_vertical="inexistente", p_pesos=pesos, **faixa)) == 3
 
 
 @pytest.mark.parametrize(
