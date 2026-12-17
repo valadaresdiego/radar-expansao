@@ -3,8 +3,8 @@
 Toda chamada às APIs passa por ``obter_json``: sessão com retry, timeout e
 exceção própria (``ErroColeta``) para o chamador registrar em ``ops`` e seguir.
 
-Retry (``urllib3.Retry``): 3 tentativas, só ``GET``, só 429/502/503/504. O
-HTTP 500 **não** é repetido: no IBGE ele sinaliza partição grande demais e é
+Retry (``urllib3.Retry``): 3 tentativas, só ``GET``, só 429/502/503/504 e os erros
+de CDN 520/522/524. O HTTP 500 **não** é repetido: no IBGE ele sinaliza partição grande demais e é
 determinístico; quem chama bissecta a partição (spec.md §6.1).
 
 Backoff: o urllib3 2.x dorme ``backoff_factor * 2**(n-1)`` e não dorme antes da
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 TENTATIVAS = 3
 BACKOFF_FATOR = 1.0
-STATUS_REPETIVEIS = (429, 502, 503, 504)
+STATUS_REPETIVEIS = (429, 502, 503, 504, 520, 522, 524)  # 52x: a CDN do IBGE não alcançou a origem (issue #180)
 STATUS_REPETIVEIS_API = (429, 500, 502, 503, 504, 529)
 TAMANHO_MAX_MENSAGEM = 300
 

@@ -40,6 +40,16 @@ def test_503_503_200_tem_sucesso_apos_retry(sessao):
 
 
 @responses.activate
+@pytest.mark.parametrize("status", [520, 522, 524])
+def test_erro_de_cdn_e_repetido(sessao, status):
+    """Issue #180: em 17/12/2026 o IBGE respondeu 522 por mais de 30 minutos."""
+    responses.add(responses.GET, URL, status=status, body=f"error code: {status}")
+    responses.add(responses.GET, URL, json={"ok": True})
+    assert obter_json(URL, sessao=sessao).json == {"ok": True}
+    assert len(responses.calls) == 2
+
+
+@responses.activate
 def test_503_persistente_esgota_retries_e_levanta_erro(sessao):
     responses.add(responses.GET, URL, status=503, body="indisponível")
     with pytest.raises(ErroColeta) as exc:
@@ -107,7 +117,7 @@ def test_politica_de_retry_da_sessao():
     adaptador = criar_sessao().get_adapter("https://exemplo.org")
     retry = adaptador.max_retries
     assert retry.total == 3
-    assert set(retry.status_forcelist) == {429, 502, 503, 504}
+    assert set(retry.status_forcelist) == {429, 502, 503, 504, 520, 522, 524}
     assert 500 not in retry.status_forcelist
     assert retry.allowed_methods == frozenset({"GET"})
     # urllib3 2.x: 0 s antes da 1a repetição, depois 2 s e 4 s
