@@ -442,12 +442,12 @@ def test_execucao_completa_com_alerta_da_gold_termina_em_sucesso(silver_sintetic
     conn = silver_sintetica
 
     def so_gold(original):
-        def executar(c, pasta, execucao_id, prefixo=""):
-            return original(c, pasta, execucao_id, prefixo) if pasta == "20_gold" else []
+        def executar(c, pasta, params=None, prefixo=""):
+            return original(c, pasta, params, prefixo) if pasta == "20_gold" else []
 
         return executar
 
-    monkeypatch.setattr(pipeline, "executar_se_existir", so_gold(pipeline.executar_se_existir))
+    monkeypatch.setattr(runner, "executar_pasta", so_gold(runner.executar_pasta))
     monkeypatch.setattr(pipeline.db, "contar_checagens_bloqueantes_falhas", lambda *a: 0)
     monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
 

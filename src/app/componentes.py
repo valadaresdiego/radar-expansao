@@ -20,7 +20,6 @@ Nenhum peso do ranking fica aqui: os números vêm de ``dados.ler_pesos()`` (``g
 
 from __future__ import annotations
 
-import inspect
 import logging
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
@@ -73,11 +72,9 @@ def renderizar_tabela(tabela: Styler, hide_index: bool = True) -> None:
     """``st.dataframe`` de uma tabela de ``estilizar_tabela``, com ``—`` nas células ausentes.
 
     A grade ignora o texto do ``Styler`` em célula vazia e escreve "None"; o ``placeholder`` troca por
-    ``—``. Ele existe a partir do Streamlit 1.52 (``requirements.txt``); numa versão anterior a
-    tabela funciona igual, só com "None" no ausente.
+    ``—`` (exige o Streamlit 1.52, o mínimo do ``requirements.in``).
     """
-    opcoes = {"placeholder": TRACO} if "placeholder" in inspect.signature(st.dataframe).parameters else {}
-    st.dataframe(tabela, hide_index=hide_index, width="stretch", **opcoes)
+    st.dataframe(tabela, hide_index=hide_index, width="stretch", placeholder=TRACO)
 
 
 def renderizar_legenda_fonte(fonte: str | None, ano=None) -> None:

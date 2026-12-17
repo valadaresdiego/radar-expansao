@@ -34,8 +34,6 @@ CREATE TABLE IF NOT EXISTS silver.dim_calendario (
     dia_util   boolean  NOT NULL,
     feriado    text
 );
--- O CREATE TABLE IF NOT EXISTS não altera tabela já criada: bancos antigos ganham a coluna aqui.
-ALTER TABLE silver.dim_calendario ADD COLUMN IF NOT EXISTS feriado text;
 
 -- Catálogo fixo: lugar único dos códigos das fontes (spec.md §13.3). Seed em 05_seed_dim_indicador.sql.
 CREATE TABLE IF NOT EXISTS silver.dim_indicador (
@@ -48,10 +46,9 @@ CREATE TABLE IF NOT EXISTS silver.dim_indicador (
     agregado          integer,
     variavel          integer,
     serie_sgs         integer,
-    data_inicio_carga date
+    data_inicio_carga date,
+    classificacao     text
 );
--- Fora do CREATE para migrar bancos que já têm a tabela (issue #43).
-ALTER TABLE silver.dim_indicador ADD COLUMN IF NOT EXISTS classificacao text;
 
 CREATE TABLE IF NOT EXISTS silver.fato_indicador_municipal (
     municipio_id    char(7)       NOT NULL REFERENCES silver.dim_municipio (municipio_id),

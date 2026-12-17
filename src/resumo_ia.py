@@ -68,9 +68,6 @@ TENTATIVAS_429 = 4  # tentativas por chamada; cada espera segue o Retry-After
 ESPERA_429_PADRAO = 20.0  # s, se o 429 vier sem Retry-After
 ESPERA_429_MAXIMA = 120.0  # s: Retry-After maior que isso não é limite por minuto; desiste
 MARCAS_COTA_DIARIA = ("per day", "(tpd)", "(rpd)")
-# Termômetro com valor e variação muda todo dia útil (o dólar), o que refaria os 33 resumos por dia.
-# Só os sinais (favorável/neutro/desfavorável) e o veredito mudam raramente. spec.md §11.1.
-TERMOMETRO_COM_VALORES = False
 
 CHECAGEM_NUMEROS = "resumo_ia_numeros"
 TABELA_ETAPA = "resumo_ia"
@@ -165,7 +162,7 @@ FROM (SELECT pg_get_expr(proargdefaults, 0) AS d
 
 SQL_PESOS = "SELECT criterio, peso FROM gold.pesos_ranking WHERE vertical = %(vertical)s ORDER BY criterio"
 SQL_NOME_REGIAO = "SELECT max(regiao_nome) AS nome FROM gold.indicadores_municipio WHERE regiao_sigla = %(sigla)s"
-SQL_SINAIS = "SELECT indicador, sinal, valor_atual, variacao, unidade_variacao FROM gold.termometro_sinal ORDER BY indicador"
+SQL_SINAIS = "SELECT indicador, sinal FROM gold.termometro_sinal ORDER BY indicador"
 SQL_VEREDITO = """
 SELECT veredito, favoraveis, desfavoraveis
 FROM gold.termometro_veredito
@@ -215,16 +212,8 @@ def _montar_termometro(conn: psycopg.Connection) -> dict | None:
     veredito = _consultar(conn, SQL_VEREDITO)
     if not veredito:
         return None
-    sinais = []
-    for linha in _consultar(conn, SQL_SINAIS):
-        sinal = {"indicador": linha["indicador"], "sinal": linha["sinal"]}
-        if TERMOMETRO_COM_VALORES:
-            sinal |= {
-                "valor_atual": _numero(linha["valor_atual"], 2),
-                "variacao": _numero(linha["variacao"], 2),
-                "unidade_variacao": linha["unidade_variacao"],
-            }
-        sinais.append(sinal)
+    # Só a classificação: o valor do dólar muda todo dia útil e refaria os 33 resumos (spec.md §11.1).
+    sinais = _consultar(conn, SQL_SINAIS)
     return {
         "veredito": veredito[0]["veredito"],
         "favoraveis": veredito[0]["favoraveis"],

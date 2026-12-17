@@ -233,7 +233,6 @@ def test_sem_periodo_novo_so_chama_periodos_e_localidades_e_reconstroi_a_gold(
 ):
     semear_municipal(conn_teste, "populacao_estimada", 2026)  # a 6579 termina em 2026
     mockar_localidades_e_periodos(mock_http, pasta_fixtures, corpo(pasta_fixtures, "ibge_6579_periodos"))
-    (sem_pastas_sql / "20_gold").mkdir()
     (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
         "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
         " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gold_reconstruida', 'sucesso');",
@@ -343,6 +342,8 @@ def test_full_ignora_o_watermark_do_ibge(
 def so_silver(monkeypatch, tmp_path):
     """``sql/`` só com a ``10_silver/`` real: bronze → silver de verdade, sem qualidade nem gold."""
     shutil.copytree(runner.PASTA_SQL / "10_silver", tmp_path / "10_silver")
+    for vazia in ("20_gold", "90_qualidade"):
+        (tmp_path / vazia).mkdir()
     monkeypatch.setattr(runner, "PASTA_SQL", tmp_path)
 
 

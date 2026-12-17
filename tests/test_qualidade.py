@@ -405,6 +405,7 @@ def test_detalhe_tem_tamanho_limitado(conn_cenario, silver_ok):
 @pytest.fixture
 def pastas_com_gold_marcada(tmp_path, monkeypatch):
     """``sql/`` temporário: as checagens reais da silver e uma gold que só marca que rodou."""
+    (tmp_path / "10_silver").mkdir()  # a silver já está montada pelo cenário
     qualidade = tmp_path / "90_qualidade"
     qualidade.mkdir()
     for arquivo in runner.listar_arquivos("90_qualidade", "silver_"):

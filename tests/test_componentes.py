@@ -274,14 +274,3 @@ def test_renderizar_tabela_mostra_traco_no_ausente(monkeypatch):
     monkeypatch.setattr(st, "dataframe", dataframe_novo)
     c.renderizar_tabela(estilizar_tabela(pd.DataFrame({"Nota": [None]}), {"Nota": str}))
     assert chamadas == [(True, "—")]
-
-
-def test_renderizar_tabela_funciona_em_streamlit_sem_placeholder(monkeypatch):
-    chamadas = []
-
-    def dataframe_antigo(data=None, *, hide_index=None, width=None):
-        chamadas.append(hide_index)
-
-    monkeypatch.setattr(st, "dataframe", dataframe_antigo)
-    c.renderizar_tabela(estilizar_tabela(pd.DataFrame({"Nota": [None]}), {"Nota": str}), hide_index=False)
-    assert chamadas == [False]

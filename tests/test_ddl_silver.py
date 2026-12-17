@@ -111,17 +111,6 @@ def test_seed_guarda_a_classificacao_so_nos_dois_ipcas(conn_teste):
     assert all(v is None for k, v in classificacoes.items() if not k.startswith("ipca_"))
 
 
-def test_ddl_adiciona_classificacao_em_banco_existente(conn_teste):
-    conn_teste.execute("ALTER TABLE silver.dim_indicador DROP COLUMN classificacao")
-    runner.executar_pasta(conn_teste, runner.PASTA_DDL)
-    classificacoes = dict(
-        conn_teste.execute("SELECT indicador, classificacao FROM silver.dim_indicador").fetchall()
-    )
-    assert classificacoes["ipca_mensal"] == "315[7169]"
-    assert classificacoes["ipca_12m"] == "315[7169]"
-    assert classificacoes["pib"] is None
-
-
 @pytest.mark.parametrize("tabela", sorted(COLUNAS_SILVER))
 def test_colunas_e_tipos_iguais_a_spec(conn_teste, tabela):
     colunas = dict(

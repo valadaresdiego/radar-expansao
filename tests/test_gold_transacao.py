@@ -125,7 +125,7 @@ def test_execucao_completa_fica_parcial(gold_montada, monkeypatch):
     conn, _ = gold_montada
     conn.execute("UPDATE gold.pesos_ranking SET peso = 0 WHERE vertical = 'academia' AND criterio = 'dinamismo'")
     # A silver sintética não passa nas checagens da silver (27 UFs etc.): só a gold roda aqui.
-    monkeypatch.setattr(pipeline, "executar_se_existir", _so_gold(pipeline.executar_se_existir))
+    monkeypatch.setattr(runner, "executar_pasta", _so_gold(runner.executar_pasta))
     monkeypatch.setattr(pipeline.db, "contar_checagens_bloqueantes_falhas", lambda *a: 0)
     monkeypatch.setattr(pipeline, "coletar_bcb", lambda *a, **k: 0)
 
@@ -136,8 +136,8 @@ def test_execucao_completa_fica_parcial(gold_montada, monkeypatch):
 
 
 def _so_gold(original):
-    def executar(conn, pasta, execucao_id, prefixo=""):
-        return original(conn, pasta, execucao_id, prefixo) if pasta == "20_gold" else []
+    def executar(conn, pasta, params=None, prefixo=""):
+        return original(conn, pasta, params, prefixo) if pasta == "20_gold" else []
 
     return executar
 

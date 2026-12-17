@@ -65,7 +65,6 @@ def ids_execucao(conn) -> set:
 
 def escrever_checagem_gold(pasta_sql, arquivo, checagem, *, bloqueante=True, passou=True, detalhe="teste"):
     """``90_qualidade/<arquivo>`` no contrato da gold: um SELECT, sem gravar nada."""
-    (pasta_sql / "90_qualidade").mkdir(exist_ok=True)
     (pasta_sql / "90_qualidade" / arquivo).write_text(
         f"SELECT '{checagem}' AS checagem, {str(bloqueante).lower()} AS bloqueante,"
         f" {str(passou).lower()} AS passou, '{detalhe}' AS detalhe;",
@@ -239,7 +238,7 @@ def test_listar_indicadores_vem_de_dim_indicador(conn_teste):
 
 
 def test_bcb_caminho_feliz_sem_pastas_sql(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):
-    """As pastas 10_silver, 20_gold e 90_qualidade ainda não existem e não quebram nada."""
+    """Sem nenhum .sql nas pastas, a execução só coleta e termina em sucesso."""
     mockar_bcb(mock_http, pasta_fixtures)
 
     resultado = rodar(conn_teste, "bcb", full=True)
@@ -336,14 +335,12 @@ def test_particao_ibge_com_erro_fica_parcial_e_registra_url(
 def test_checagem_bloqueante_da_silver_fica_parcial_e_pula_gold(
     conn_teste, mock_http, pasta_fixtures, sem_pastas_sql
 ):
-    (sem_pastas_sql / "90_qualidade").mkdir()
     (sem_pastas_sql / "90_qualidade" / "silver_teste.sql").write_text(
         "INSERT INTO ops.checagem_qualidade (execucao_id, camada, checagem, bloqueante, passou)"
         " VALUES (current_setting('radar.execucao_id')::uuid, 'silver', 'teste', true, false);",
         encoding="utf-8",
     )
     (sem_pastas_sql / "90_qualidade" / "gold_teste.sql").write_text("SELECT 1/0;", encoding="utf-8")
-    (sem_pastas_sql / "20_gold").mkdir()
     (sem_pastas_sql / "20_gold" / "01_falharia.sql").write_text("SELECT 1/0;", encoding="utf-8")
     mockar_bcb(mock_http, pasta_fixtures)
 
@@ -358,7 +355,6 @@ def test_pastas_sql_rodam_em_ordem_com_execucao_id(conn_teste, mock_http, pasta_
         ("90_qualidade", "silver_x.sql", "silver"),
         ("20_gold", "01_x.sql", "gold"),
     ]:
-        (sem_pastas_sql / pasta).mkdir(exist_ok=True)
         (sem_pastas_sql / pasta / arquivo).write_text(
             "INSERT INTO ops.checagem_qualidade (execucao_id, camada, checagem, bloqueante, passou)"
             f" VALUES (current_setting('radar.execucao_id')::uuid, '{camada}', '{pasta}/{arquivo}', false, true);",
@@ -383,7 +379,6 @@ def test_pastas_sql_rodam_em_ordem_com_execucao_id(conn_teste, mock_http, pasta_
 def test_checagem_bloqueante_da_gold_faz_rollback_e_fica_parcial(
     conn_teste, mock_http, pasta_fixtures, sem_pastas_sql
 ):
-    (sem_pastas_sql / "20_gold").mkdir()
     (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
         "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
         " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gravado_pela_gold', 'sucesso');",
@@ -415,7 +410,6 @@ def test_checagem_bloqueante_da_gold_faz_rollback_e_fica_parcial(
 
 
 def test_checagem_nao_bloqueante_da_gold_nao_desfaz(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):
-    (sem_pastas_sql / "20_gold").mkdir()
     (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
         "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
         " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gravado_pela_gold', 'sucesso');",
@@ -446,7 +440,6 @@ def test_checagem_nao_bloqueante_da_gold_nao_desfaz(conn_teste, mock_http, pasta
 def test_checagem_gold_fora_do_contrato_vira_falha(
     conn_teste, mock_http, pasta_fixtures, sem_pastas_sql, sql
 ):
-    (sem_pastas_sql / "90_qualidade").mkdir()
     (sem_pastas_sql / "90_qualidade" / "gold_x.sql").write_text(sql, encoding="utf-8")
     mockar_bcb(mock_http, pasta_fixtures)
     antes = ids_execucao(conn_teste)
