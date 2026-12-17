@@ -11,7 +11,9 @@
 8. A regra do ranking vive só em `gold.fn_ranking`; os pesos vêm de `gold.pesos_ranking` e a faixa de população padrão, de `gold.faixa_ranking`.
 9. Testes rodam sem rede: `responses` + fixtures reais em `tests/fixtures/`. Ao relatar testes, cole a saída literal do `pytest`; se não rodou, diga que não rodou.
 10. As tarefas do projeto ficam no GitHub Issues (`gh issue list`, `gh issue view <n>`). Trabalhe a partir da issue e vincule o commit a ela (ver Commits).
-11. Surgiu algum novo ajuste ou feature, registre como backlog nas issues do GitHub (`gh issue create`).
+11. Tarefa de operação (workflows, secrets, deploy, avisos, app publicado, versões das dependências)? Leia também `docs/operacao.md` e atualize-o no mesmo commit se o roteiro mudar.
+12. O `spec.md` descreve só o estado atual. O histórico (como era antes, medições, alternativas descartadas) vai na issue ou numa ADR curta (`spec.md` §13.1). Não renumere as seções: o código as cita.
+13. Surgiu algum novo ajuste ou feature, registre como backlog nas issues do GitHub (`gh issue create`).
 
 ## Nunca
 | Nunca | Faça no lugar |
@@ -44,11 +46,12 @@
 | `.github/workflows/` | `bcb.yml` e `ibge.yml` (cron), que chamam os passos do `pipeline.yml`; `avisos.yml` (abre issue de falha, execução parcial ou inatividade); `ci.yml` (lint e testes em todo PR, sem secrets); `conferir_app.yml` (confere o app publicado depois do deploy). |
 | `tests/` | pytest; `tests/fixtures/` guarda respostas reais das APIs em JSON. |
 | `prompts/` | Prompts versionados. |
+| `docs/` | `operacao.md`: roteiro de quem mantém o Radar no ar. |
 
 Toda transformação é SQL dentro do banco (ELT): o Python só coleta e orquestra.
 
 ## Convenções de nomes
-Tudo em português, `snake_case`, sem acento. Fonte oficial e tipos: `spec.md` §3.1.
+Tudo em português, `snake_case`, sem acento. Tipos das colunas: `spec.md` §3.1.
 
 **Banco**
 - Schema = camada: `bronze`, `silver`, `gold`, `ops`.

@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"As {len(PAGINAS)} páginas de {url} abriram sem erro.")
         return 0
     print(f"{len(problemas)} de {len(PAGINAS)} páginas com problema em {url}: {', '.join(problemas)}.")
-    print("AttributeError ou ImportError de um módulo de src/ depois de um push: recrie o app (spec §9.5, item 6).")
+    print("AttributeError ou ImportError de um módulo de src/ depois de um push: recrie o app (docs/operacao.md).")
     return 1
 
 
