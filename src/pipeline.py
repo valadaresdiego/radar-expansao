@@ -123,14 +123,16 @@ def registrar_falha_coleta(
     status: int | None,
     mensagem: str,
 ) -> None:
-    """Etapa ``falha`` na bronze com a URL e a mensagem de erro (spec.md §6.3)."""
+    """Etapa ``falha`` na bronze com a URL e a mensagem de erro (spec.md §6.3), também no log (issue #186)."""
+    detalhe = f"{contexto}: {url} (status={status}): {mensagem}"
+    log.warning("Falha de coleta em %s: %s", tabela, detalhe)
     db.registrar_etapa(
         conn,
         execucao_id,
         "bronze",
         tabela,
         "falha",
-        detalhe=f"{contexto}: {url} (status={status}): {mensagem}",
+        detalhe=detalhe,
     )
 
 

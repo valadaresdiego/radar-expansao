@@ -292,6 +292,23 @@ def test_serie_bcb_com_erro_fica_parcial(conn_teste, mock_http, pasta_fixtures, 
     assert conn_teste.execute("SELECT count(*) FROM bronze.bcb_sgs WHERE serie_codigo = 10813").fetchone()[0] == 0
 
 
+def test_bcb_com_200_que_nao_e_json_mostra_o_motivo_no_log_e_em_ops(
+    conn_teste, mock_http, pasta_fixtures, sem_pastas_sql, caplog
+):
+    """Issue #186: o log do Actions dizia só "2 falha(s)"."""
+    mock_http.get(URL_432, body=corpo(pasta_fixtures, "bcb_432"), content_type="application/json")
+    mock_http.get(URL_10813, body="<html>\nEm manutenção\x00</html>", content_type="text/html")
+
+    with caplog.at_level("WARNING"):
+        resultado = rodar(conn_teste, "bcb")
+
+    assert resultado.status == "parcial"
+    motivo = "(status=200): Resposta não é JSON (Content-Type: text/html): <html> Em manutenção </html>"
+    [falha] = [e for e in ler_etapas(conn_teste, resultado.execucao_id) if e[2] == "falha" and e[4].startswith("dolar:")]
+    assert falha[4].endswith(motivo)
+    assert any(m.startswith("Falha de coleta em bcb_sgs: dolar:") and m.endswith(motivo) for m in caplog.messages)
+
+
 def test_particao_ibge_com_erro_fica_parcial_e_registra_url(
     conn_teste, mock_http, pasta_fixtures, carregar_fixture, monkeypatch, sem_pastas_sql
 ):

@@ -98,11 +98,53 @@ def test_406_traz_a_mensagem_da_api(sessao):
 
 
 @responses.activate
-def test_json_invalido_vira_erro_coleta(sessao):
-    responses.add(responses.GET, URL, body="<html>", status=200)
+def test_200_com_html_e_repetido_ate_vir_json(sessao):
+    """Issue #186: em 17/12/2026 o BCB respondeu 200 com um corpo que não era JSON."""
+    responses.add(responses.GET, URL, body="<html>", status=200, content_type="text/html")
+    responses.add(responses.GET, URL, body="", status=200)
+    responses.add(responses.GET, URL, json={"ok": True}, status=200)
+    assert obter_json(URL, sessao=sessao).json == {"ok": True}
+    assert len(responses.calls) == 3
+
+
+@responses.activate
+def test_200_sempre_invalido_esgota_e_explica_o_corpo(sessao):
+    corpo = "<html>\n::warning::Manutenção\x00 " + "x" * 500
+    responses.add(responses.GET, URL, body=corpo, status=200, content_type="text/html; charset=utf-8")
     with pytest.raises(ErroColeta) as exc:
         obter_json(URL, sessao=sessao)
     assert exc.value.status == 200
+    assert len(responses.calls) == 1 + http.TENTATIVAS
+    mensagem = exc.value.mensagem
+    assert mensagem.startswith("Resposta não é JSON (Content-Type: text/html; charset=utf-8): <html> ::warning::Manutenção x")
+    assert "\n" not in mensagem and "\x00" not in mensagem
+    assert len(mensagem) <= http.TAMANHO_MAX_MENSAGEM
+
+
+@responses.activate
+def test_200_vazio_diz_corpo_vazio(sessao):
+    responses.add(responses.GET, URL, body="", status=200)
+    with pytest.raises(ErroColeta, match="corpo vazio"):
+        obter_json(URL, sessao=sessao)
+
+
+@responses.activate
+def test_200_invalido_espera_o_mesmo_backoff_do_retry(monkeypatch):
+    esperas = []
+    monkeypatch.setattr(http.time, "sleep", esperas.append)
+    responses.add(responses.GET, URL, body="<html>", status=200)
+    with pytest.raises(ErroColeta):
+        obter_json(URL, sessao=criar_sessao())
+    assert esperas == [0, 2, 4]
+
+
+@responses.activate
+def test_post_com_200_invalido_nao_e_repetido():
+    responses.add(responses.POST, URL, body="<html>", status=200)
+    with pytest.raises(ErroColeta) as exc:
+        http.postar_json(URL, {}, sessao=http.criar_sessao_api(backoff_fator=0))
+    assert exc.value.status == 200
+    assert len(responses.calls) == 1
 
 
 @responses.activate
