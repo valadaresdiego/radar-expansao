@@ -11,19 +11,16 @@ import psycopg
 import streamlit as st
 
 from src.app import componentes as comp
-from src.app import dados
+from src.app import dados, formatacao, graficos
+from src.app.termometro import MESES_GRAFICO, grafico_dolar, grafico_ipca, grafico_selic, rotulo_mes
 from src.config import ErroConfiguracao
-
-MESES_GRAFICO = 24
-ABREVIACAO_MES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
-SEPARADORES_PT_BR = ",."  # plotly: decimal vírgula, milhar ponto
 
 # gold.termometro_sinal.indicador → (nome do indicador no catálogo, formatador do valor atual).
 # É só o nome do indicador: o código da série vem de dados.ler_fontes_macro().
 SINAIS = {
-    "selic": ("selic_meta", lambda v: f"{comp.formatar_numero(v, 2)}% a.a."),
-    "ipca_12m": ("ipca_12m", lambda v: comp.formatar_percentual(v, 2)),
-    "dolar": ("dolar", lambda v: comp.formatar_moeda(v, 2)),
+    "selic": ("selic_meta", lambda v: f"{formatacao.formatar_numero(v, 2)}% a.a."),
+    "ipca_12m": ("ipca_12m", lambda v: formatacao.formatar_percentual(v, 2)),
+    "dolar": ("dolar", lambda v: formatacao.formatar_moeda(v, 2)),
 }
 CORES_SINAL = {"favoravel": "green", "neutro": "gray", "desfavoravel": "red", None: "gray"}
 ICONES_SINAL = {
@@ -32,18 +29,6 @@ ICONES_SINAL = {
     "desfavoravel": ":material/trending_up:",
     None: ":material/help:",
 }
-COR_PRINCIPAL = "#1f77b4"
-COR_SECUNDARIA = "#ff7f0e"
-COR_BARRAS = "#6baed6"
-
-
-def rotulo_mes(mes) -> str:
-    return f"{ABREVIACAO_MES[mes.month - 1]}/{mes.year}"
-
-
-def sem_nan(serie) -> list:
-    """Lista para o plotly com ausente como ``None`` (lacuna no gráfico, nunca zero)."""
-    return [None if comp.eh_ausente(v) else float(v) for v in serie]
 
 
 def fonte_de(fontes: dict, *indicadores: str) -> str | None:
@@ -52,92 +37,40 @@ def fonte_de(fontes: dict, *indicadores: str) -> str | None:
     return ", ".join(rotulos) or None
 
 
-def ajustar_layout(fig: go.Figure, titulo_y: str, rotulos: list[str]) -> go.Figure:
-    fig.update_layout(
-        separators=SEPARADORES_PT_BR,
-        margin={"l": 10, "r": 10, "t": 30, "b": 10},
-        legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0},
-        yaxis={"title": titulo_y, "tickformat": ",.2f"},
-        xaxis={"type": "category", "categoryarray": rotulos, "tickangle": -45},
-        hovermode="x unified",
-        height=340,
-    )
-    return fig
-
-
-def grafico_selic(macro) -> go.Figure:
-    rotulos = [rotulo_mes(m) for m in macro["mes"]]
-    fig = go.Figure(
-        go.Scatter(
-            x=rotulos, y=sem_nan(macro["selic_meta"]), name="Selic meta", mode="lines+markers",
-            line={"color": COR_PRINCIPAL, "shape": "hv"}, hovertemplate="%{y:,.2f}% a.a.",
-        )
-    )
-    return ajustar_layout(fig, "% ao ano", rotulos)
-
-
-def grafico_dolar(macro) -> go.Figure:
-    rotulos = [rotulo_mes(m) for m in macro["mes"]]
-    fig = go.Figure()
-    fig.add_scatter(
-        x=rotulos, y=sem_nan(macro["dolar_fim_mes"]), name="Fim do mês", mode="lines+markers",
-        line={"color": COR_PRINCIPAL}, hovertemplate="R$ %{y:,.4f}",
-    )
-    fig.add_scatter(
-        x=rotulos, y=sem_nan(macro["dolar_media"]), name="Média do mês", mode="lines",
-        line={"color": COR_SECUNDARIA, "dash": "dash"}, hovertemplate="R$ %{y:,.4f}",
-    )
-    return ajustar_layout(fig, "R$ por US$", rotulos)
-
-
-def grafico_ipca(macro) -> go.Figure:
-    rotulos = [rotulo_mes(m) for m in macro["mes"]]
-    fig = go.Figure()
-    fig.add_bar(
-        x=rotulos, y=sem_nan(macro["ipca_mensal"]), name="IPCA do mês", marker_color=COR_BARRAS,
-        hovertemplate="%{y:,.2f}%",
-    )
-    fig.add_scatter(
-        x=rotulos, y=sem_nan(macro["ipca_12m"]), name="Acumulado em 12 meses", mode="lines+markers",
-        line={"color": COR_SECUNDARIA}, hovertemplate="%{y:,.2f}%",
-    )
-    return ajustar_layout(fig, "% (variação do IPCA)", rotulos)
-
-
 def mostrar_veredito(veredito: dict) -> None:
     cor = comp.CORES_VEREDITO.get(veredito["veredito"], "gray")
     st.markdown(f"### Veredito do momento: :{cor}[**{veredito['veredito']}**]")
     st.caption(
-        f"{comp.formatar_numero(veredito['favoraveis'])} sinal(is) favorável(is) e "
-        f"{comp.formatar_numero(veredito['desfavoraveis'])} desfavorável(is) de 3, "
-        f"com dados até {comp.formatar_data(veredito['data_referencia'])}."
+        f"{formatacao.formatar_numero(veredito['favoraveis'])} sinal(is) favorável(is) e "
+        f"{formatacao.formatar_numero(veredito['desfavoraveis'])} desfavorável(is) de 3, "
+        f"com dados até {formatacao.formatar_data(veredito['data_referencia'])}."
     )
 
 
 def mostrar_cartao(linha: dict, fontes: dict) -> None:
     indicador_fonte, formatar_valor = SINAIS[linha["indicador"]]
-    sinal = None if comp.eh_ausente(linha["sinal"]) else linha["sinal"]
+    sinal = None if formatacao.eh_ausente(linha["sinal"]) else linha["sinal"]
     unidade = linha["unidade_variacao"]
     with st.container(border=True):
         st.markdown(f"**{comp.TITULOS_SINAL.get(linha['indicador'], linha['indicador'])}**")
         variacao = None
-        if not comp.eh_ausente(linha["variacao"]):
+        if not formatacao.eh_ausente(linha["variacao"]):
             sufixo = "%" if unidade == "%" else f" {unidade}"
-            variacao = f"{comp.formatar_numero(linha['variacao'], 2, com_sinal=True)}{sufixo}"
+            variacao = f"{formatacao.formatar_numero(linha['variacao'], 2, com_sinal=True)}{sufixo}"
         st.metric("Valor atual", formatar_valor(linha["valor_atual"]), delta=variacao, delta_color="off")
         st.badge(comp.ROTULOS_SINAL[sinal], color=CORES_SINAL[sinal], icon=ICONES_SINAL[sinal])
         st.write(
-            f"Valor base: **{formatar_valor(linha['valor_base'])}** em {comp.formatar_data(linha['data_base'])}"
+            f"Valor base: **{formatar_valor(linha['valor_base'])}** em {formatacao.formatar_data(linha['data_base'])}"
         )
         st.caption(linha["regra"])
-        ano = None if comp.eh_ausente(linha["data_referencia"]) else linha["data_referencia"].year
+        ano = None if formatacao.eh_ausente(linha["data_referencia"]) else linha["data_referencia"].year
         comp.renderizar_legenda_fonte(fontes.get(indicador_fonte), ano)
 
 
 def mostrar_grafico(titulo: str, pergunta: str, fig: go.Figure, fonte: str | None) -> None:
     st.subheader(titulo)
     st.caption(pergunta)
-    st.plotly_chart(fig, config={"displayModeBar": False})
+    graficos.renderizar(fig)
     comp.renderizar_legenda_fonte(fonte)
 
 
@@ -173,7 +106,7 @@ if macro.empty:
     st.stop()
 
 ultimo = macro.iloc[-1]
-if comp.eh_ausente(ultimo["ipca_mensal"]):
+if formatacao.eh_ausente(ultimo["ipca_mensal"]):
     st.info(
         f"O IPCA de {rotulo_mes(ultimo['mes'])} ainda não foi divulgado pelo IBGE (a divulgação sai por volta "
         "do dia 10 do mês seguinte). O gráfico mostra o último mês com dado.",

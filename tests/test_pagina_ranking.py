@@ -18,6 +18,9 @@ from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
 from src.app import dados
+from src.app import formatacao as f
+from src.app.exportacao import montar_csv, montar_nome_arquivo
+from src.app.ranking import estilizar_top, montar_tabela_top
 from src.criterios import CRITERIOS, identificar_criterio_principal, rotular_motivo
 from tests.apoio import texto_exibido
 
@@ -145,8 +148,8 @@ def test_tabela_top_10_com_notas_e_destaque_do_top_5(banco_falso):
     tela = texto_exibido(app.dataframe[0])
     assert tela["Posição"].tolist()[:6] == ["★ 1º", "★ 2º", "★ 3º", "★ 4º", "★ 5º", "6º"]
     primeira = banco_falso["ranking"].iloc[0]
-    assert tela["Nota final"][0] == c.formatar_numero(primeira["score"], 1)
-    assert tela["Tamanho de mercado"][0] == c.formatar_numero(primeira["pctl_populacao"], 1)
+    assert tela["Nota final"][0] == f.formatar_numero(primeira["score"], 1)
+    assert tela["Tamanho de mercado"][0] == f.formatar_numero(primeira["pctl_populacao"], 1)
     principal = identificar_criterio_principal(primeira)
     assert principal in {"populacao", "pib_per_capita"}
     assert tabela["Principal motivo"][0] == rotular_motivo(principal)  # ex.: "Poder de compra (PIB per capita)"
@@ -162,7 +165,7 @@ def test_soma_das_barras_e_a_nota_final(banco_falso):
         soma = sum(valores(t.x)[i] for t in barras)
         assert soma == pytest.approx(score, abs=0.011)
     rotulos = next(t for t in fig.data if t.type == "scatter").text
-    assert rotulos[0] == c.formatar_numero(ranking["score"].iloc[0], 1)
+    assert rotulos[0] == f.formatar_numero(ranking["score"].iloc[0], 1)
     assert fig.layout.separators == ",."
 
 
@@ -373,26 +376,15 @@ def test_pesos_personalizados_voltando_aos_valores_padrao_nao_avisam(banco_falso
 # --- Exportação em CSV (issue #37) ---------------------------------------------------------------
 
 
-@pytest.fixture
-def pagina(banco_falso):
-    """A página como módulo, para chamar as funções puras (``montar_csv`` etc.) sem Streamlit."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("pagina_ranking", PAGINA)
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    return modulo
-
-
 def ler_csv(conteudo: bytes) -> pd.DataFrame:
     import io
 
     return pd.read_csv(io.StringIO(conteudo.decode("utf-8-sig")), sep=";", decimal=",", dtype=str, keep_default_na=False)
 
 
-def test_csv_formato_excel_pt_br(pagina):
+def test_csv_formato_excel_pt_br():
     ranking = fabricar_ranking(3).assign(nome=["São Luís do Quitunde", "Pará de Minas", "Açaí"])
-    bruto = pagina.montar_csv(ranking)
+    bruto = montar_csv(ranking)
     assert bruto.startswith(b"\xef\xbb\xbf")  # BOM UTF-8
     texto = bruto.decode("utf-8-sig")
     linhas = texto.split("\r\n")
@@ -407,10 +399,10 @@ def test_csv_formato_excel_pt_br(pagina):
     assert "★" not in texto
 
 
-def test_csv_mesmas_colunas_da_tela_e_complemento_no_fim(pagina):
+def test_csv_mesmas_colunas_da_tela_e_complemento_no_fim():
     ranking = fabricar_ranking(12)
-    tela = list(pagina.montar_tabela_top(ranking).columns)
-    csv = list(ler_csv(pagina.montar_csv(ranking)).columns)
+    tela = list(montar_tabela_top(ranking).columns)
+    csv = list(ler_csv(montar_csv(ranking)).columns)
     assert csv[: len(tela)] == tela
     assert csv[len(tela):] == [
         "População", "Ano da população", "Fonte da população", "PIB per capita (R$)", "Ano do PIB", "Fonte do PIB",
@@ -419,37 +411,37 @@ def test_csv_mesmas_colunas_da_tela_e_complemento_no_fim(pagina):
     ]
 
 
-def test_csv_leva_o_ranking_completo_na_ordem_da_tela(pagina):
+def test_csv_leva_o_ranking_completo_na_ordem_da_tela():
     ranking = fabricar_ranking(12)
     embaralhado = ranking.sample(frac=1, random_state=1)
-    tabela = ler_csv(pagina.montar_csv(embaralhado))
+    tabela = ler_csv(montar_csv(embaralhado))
     assert len(tabela) == 12  # a tela mostra 10; o CSV leva todos
     assert tabela["Posição"].tolist() == [str(i) for i in range(1, 13)]
     assert tabela["Município"].tolist() == [f"Cidade {i}" for i in range(1, 13)]
     assert tabela["Top 5"].tolist() == ["Sim"] * 5 + ["Não"] * 7
-    tela = texto_exibido(pagina.estilizar_top(pagina.montar_tabela_top(ranking)))
+    tela = texto_exibido(estilizar_top(montar_tabela_top(ranking)))
     assert tabela["Nota final"].tolist()[:10] == tela["Nota final"].tolist()
     assert tabela["Principal motivo"].tolist()[:10] == tela["Principal motivo"].tolist()
 
 
-def test_csv_ausente_vira_vazio_nunca_zero(pagina):
+def test_csv_ausente_vira_vazio_nunca_zero():
     ranking = fabricar_ranking(2)
     ranking.loc[1, ["cagr_pop_pct", "janela_pop", "pib_per_capita", "ano_pib", "fonte_pib"]] = np.nan
     ranking.loc[1, "pctl_dinamismo"] = np.nan
-    linha = ler_csv(pagina.montar_csv(ranking)).iloc[1]
+    linha = ler_csv(montar_csv(ranking)).iloc[1]
     for coluna in ["Crescimento populacional (% ao ano)", "Período do crescimento populacional",
                    "PIB per capita (R$)", "Ano do PIB", "Fonte do PIB", "Dinamismo econômico"]:
         assert linha[coluna] == "", coluna
     assert linha["População"] != ""
 
 
-def test_nome_do_arquivo_com_recorte_faixa_e_data(pagina):
+def test_nome_do_arquivo_com_recorte_faixa_e_data():
     from datetime import date
 
     dia = date(2026, 12, 3)
-    assert pagina.montar_nome_arquivo("MG", None, 100000, 500000, dia) == "ranking_MG_100-500mil_2026-12-03.csv"
-    assert pagina.montar_nome_arquivo(None, "SE", 50000, 1000000, dia) == "ranking_SE_50-1000mil_2026-12-03.csv"
-    assert pagina.montar_nome_arquivo(None, None, 100000, 500000, dia) == "ranking_BR_100-500mil_2026-12-03.csv"
+    assert montar_nome_arquivo("MG", None, 100000, 500000, dia) == "ranking_MG_100-500mil_2026-12-03.csv"
+    assert montar_nome_arquivo(None, "SE", 50000, 1000000, dia) == "ranking_SE_50-1000mil_2026-12-03.csv"
+    assert montar_nome_arquivo(None, None, 100000, 500000, dia) == "ranking_BR_100-500mil_2026-12-03.csv"
 
 
 def botao_csv(app):
@@ -463,7 +455,6 @@ def test_botao_de_download_na_pagina(banco_falso):
     assert len(botoes) == 1
     proto = botoes[0].proto
     assert "12 municípios" in proto.label
-
 
 
 def test_sem_elegiveis_nao_mostra_botao(banco_falso):

@@ -12,7 +12,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from src.app import componentes as c
-from src.app import dados
+from src.app import dados, termometro
 
 PASTA_APP = Path(dados.__file__).resolve().parent
 PAGINA = PASTA_APP / "paginas" / "5_Termometro.py"
@@ -187,17 +187,11 @@ def test_gold_vazia_mostra_aviso_em_vez_de_quebrar(banco_falso):
     assert any("Sem série mensal" in i.value for i in app.info)
 
 
-def test_graficos_em_pt_br_e_sem_zero_no_lugar_de_ausente(banco_falso):
-    """Os builders puros: separadores pt-BR, eixos com unidade e lacuna (None) no IPCA ausente."""
-    import importlib.util
-
+def test_graficos_com_unidade_e_sem_zero_no_lugar_de_ausente(banco_falso):
+    """Os montadores puros: eixos com unidade e lacuna (None) no IPCA ausente."""
     macro = banco_falso["macro"]
-    spec = importlib.util.spec_from_file_location("pagina_termometro", PAGINA)
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    figs = [modulo.grafico_selic(macro), modulo.grafico_dolar(macro), modulo.grafico_ipca(macro)]
+    figs = [termometro.grafico_selic(macro), termometro.grafico_dolar(macro), termometro.grafico_ipca(macro)]
     assert [f.layout.yaxis.title.text for f in figs] == ["% ao ano", "R$ por US$", "% (variação do IPCA)"]
-    assert all(f.layout.separators == ",." for f in figs)
     assert figs[0].data[0].x[0] == "jan/2025" and figs[0].data[0].x[-1] == "dez/2026"
     assert len(figs[0].data[0].x) == 24
     assert figs[2].data[0].y[-1] is None and figs[2].data[1].y[-1] is None

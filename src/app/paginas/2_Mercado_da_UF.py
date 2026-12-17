@@ -15,12 +15,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.app import componentes, dados
+from src.app import componentes, dados, formatacao, graficos
 
 TOP = 10
 COR_BARRA = "#2a6f97"
 COR_REFERENCIA = "#c1121f"
-SEPARADORES_PT_BR = ",."  # plotly: decimal "," e milhar "."
 
 
 def descrever_recorte(filtros: componentes.Filtros, recortes: pd.DataFrame) -> str:
@@ -72,14 +71,13 @@ def desenhar_barras(df: pd.DataFrame, coluna: str, formatador, rotulos: pd.Serie
             annotation_font_color=COR_REFERENCIA,
         )
     fig.update_layout(
-        separators=SEPARADORES_PT_BR,
         yaxis={"autorange": "reversed", "title": None},
         xaxis={"title": None, "showgrid": True, "rangemode": "tozero"},
         margin={"l": 0, "r": 40, "t": 30 if referencia else 10, "b": 10},
         height=max(260, 34 * len(df) + 70),
         showlegend=False,
     )
-    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    graficos.renderizar(fig)
 
 
 def desenhar_bloco(
@@ -108,26 +106,26 @@ def desenhar_bloco(
             tabela[rotulo] = df[origem].to_numpy()
             formatos[rotulo] = formatar
     with st.expander("Ver tabela"):
-        componentes.renderizar_tabela(componentes.estilizar_tabela(tabela, formatos))
+        componentes.renderizar_tabela(formatacao.estilizar_tabela(tabela, formatos))
     if nota:
         st.caption(nota)
     componentes.renderizar_legenda_fonte(*fonte)
 
 
 def numero(valor) -> str:
-    return componentes.formatar_numero(valor)
+    return formatacao.formatar_numero(valor)
 
 
 def percentual2(valor) -> str:
-    return componentes.formatar_percentual(valor, 2)
+    return formatacao.formatar_percentual(valor, 2)
 
 
 def moeda(valor) -> str:
-    return componentes.formatar_moeda(valor)
+    return formatacao.formatar_moeda(valor)
 
 
 def texto(valor) -> str:
-    return componentes.TRACO if componentes.eh_ausente(valor) else str(valor)
+    return formatacao.TRACO if formatacao.eh_ausente(valor) else str(valor)
 
 
 st.set_page_config(page_title="Mercado da UF · Radar Expansão", layout="wide")
@@ -157,7 +155,7 @@ with esquerda:
     else:
         desenhar_bloco(
             titulo, populosos, "populacao", numero,
-            {"População": ("populacao", numero), "Ano": ("ano_populacao", componentes.formatar_ano)},
+            {"População": ("populacao", numero), "Ano": ("ano_populacao", formatacao.formatar_ano)},
             escolher_fonte(populosos, "fonte_populacao", "ano_populacao"),
             varias_ufs,
         )
@@ -195,14 +193,14 @@ with esquerda:
     else:
         desenhar_bloco(
             titulo, ricos, "pib_per_capita", moeda,
-            {"PIB per capita": ("pib_per_capita", moeda), "Ano do PIB": ("ano_pib", componentes.formatar_ano)},
+            {"PIB per capita": ("pib_per_capita", moeda), "Ano do PIB": ("ano_pib", formatacao.formatar_ano)},
             escolher_fonte(ricos, "fonte_pib", "ano_pib"),
             varias_ufs,
         )
 
 # M4 ------------------------------------------------------------------------------------------
 with direita:
-    faixa = componentes.formatar_faixa_populacao(filtros.pop_min, filtros.pop_max)
+    faixa = formatacao.formatar_faixa_populacao(filtros.pop_min, filtros.pop_max)
     sufixo = "da UF" if filtros.uf else f"de cada UF {escopo}" if recorte != "Brasil" else "de cada UF"
     titulo = f"Quais cidades médias ({faixa}) têm PIB per capita acima da média {sufixo}?"
     medias = indicadores[
@@ -228,13 +226,13 @@ with direita:
                 "PIB per capita": ("pib_per_capita", moeda),
                 "Média da UF": ("pib_pc_uf", moeda),
                 "População": ("populacao", numero),
-                "Ano do PIB": ("ano_pib", componentes.formatar_ano),
+                "Ano do PIB": ("ano_pib", formatacao.formatar_ano),
             },
             escolher_fonte(medias, "fonte_pib", "ano_pib"),
             varias_ufs,
             referencia=referencia,
             nota=(
-                f"{componentes.formatar_numero(total)} cidades atendem ao critério"
+                f"{formatacao.formatar_numero(total)} cidades atendem ao critério"
                 + (f"; o gráfico mostra as {TOP} de maior PIB per capita." if total > TOP else ".")
                 + " A média da UF é ponderada pela população."
             ),

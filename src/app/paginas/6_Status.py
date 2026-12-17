@@ -14,7 +14,7 @@ import pandas as pd
 import psycopg
 import streamlit as st
 
-from src.app import componentes, dados
+from src.app import componentes, dados, formatacao
 from src.config import ErroConfiguracao
 
 log = logging.getLogger(__name__)
@@ -35,8 +35,8 @@ ROTULOS_MODO = {"incremental": "Incremental", "full": "Completa"}
 
 
 def formatar_duracao(segundos) -> str:
-    if componentes.eh_ausente(segundos):
-        return componentes.TRACO
+    if formatacao.eh_ausente(segundos):
+        return formatacao.TRACO
     total = round(float(segundos))
     minutos, resto = divmod(total, 60)
     return f"{minutos} min {resto:02d} s" if minutos else f"{resto} s"
@@ -45,19 +45,19 @@ def formatar_duracao(segundos) -> str:
 def formatar_nulos(nulos) -> str:
     """``{"populacao_estimada": 1}`` → ``"populacao_estimada: 1"``. Ausente → ``—``."""
     if nulos is None:
-        return componentes.TRACO
+        return formatacao.TRACO
     if isinstance(nulos, str):
         try:
             nulos = json.loads(nulos)
         except ValueError:
             return nulos
     if not isinstance(nulos, dict) or not nulos:
-        return componentes.TRACO
-    return "; ".join(f"{chave}: {componentes.formatar_numero(valor)}" for chave, valor in nulos.items())
+        return formatacao.TRACO
+    return "; ".join(f"{chave}: {formatacao.formatar_numero(valor)}" for chave, valor in nulos.items())
 
 
 def rotulo(mapa: dict, valor) -> str:
-    return componentes.TRACO if componentes.eh_ausente(valor) else mapa.get(valor, str(valor))
+    return formatacao.TRACO if formatacao.eh_ausente(valor) else mapa.get(valor, str(valor))
 
 
 def pintar_status(coluna: pd.Series) -> list[str]:
@@ -67,7 +67,7 @@ def pintar_status(coluna: pd.Series) -> list[str]:
 
 def descrever_execucao(linha) -> str:
     return (
-        f"{componentes.formatar_data_hora(linha['iniciado_em'])} · "
+        f"{formatacao.formatar_data_hora(linha['iniciado_em'])} · "
         f"{rotulo(ROTULOS_ESCOPO, linha['escopo'])} · {rotulo(ROTULOS_STATUS, linha['status'])}"
     )
 
@@ -78,13 +78,13 @@ def renderizar_resumo() -> None:
     uso = tamanho_mb / LIMITE_BANCO_MB
     col_sucesso, col_banco = st.columns(2)
     with col_sucesso:
-        st.metric("Última execução com sucesso", componentes.formatar_data_hora(frescor.get("ultimo_sucesso_em")))
+        st.metric("Última execução com sucesso", formatacao.formatar_data_hora(frescor.get("ultimo_sucesso_em")))
     with col_banco:
         st.metric(
             "Tamanho do banco",
-            f"{componentes.formatar_numero(tamanho_mb, 1)} MB de {LIMITE_BANCO_MB} MB",
+            f"{formatacao.formatar_numero(tamanho_mb, 1)} MB de {LIMITE_BANCO_MB} MB",
         )
-        st.progress(min(uso, 1.0), text=f"{componentes.formatar_percentual(uso * 100)} do limite do plano gratuito")
+        st.progress(min(uso, 1.0), text=f"{formatacao.formatar_percentual(uso * 100)} do limite do plano gratuito")
         if uso >= ALERTA_BANCO:
             st.warning("O banco está perto do limite de 500 MB do Supabase gratuito.", icon=":material/warning:")
 
@@ -93,7 +93,7 @@ def renderizar_execucoes(execucoes: pd.DataFrame) -> None:
     st.subheader("Últimas execuções")
     tabela = pd.DataFrame(
         {
-            "Início": execucoes["iniciado_em"].map(componentes.formatar_data_hora),
+            "Início": execucoes["iniciado_em"].map(formatacao.formatar_data_hora),
             "Duração": execucoes["duracao_s"],
             "Gatilho": execucoes["gatilho"].map(lambda v: rotulo(ROTULOS_GATILHO, v)),
             "Escopo": execucoes["escopo"].map(lambda v: rotulo(ROTULOS_ESCOPO, v)),
@@ -101,7 +101,7 @@ def renderizar_execucoes(execucoes: pd.DataFrame) -> None:
             "Status": execucoes["status"].map(lambda v: rotulo(ROTULOS_STATUS, v)),
         }
     )
-    estilizada = componentes.estilizar_tabela(tabela, {"Duração": formatar_duracao})
+    estilizada = formatacao.estilizar_tabela(tabela, {"Duração": formatar_duracao})
     componentes.renderizar_tabela(estilizada.apply(pintar_status, subset=["Status"]))
 
 
@@ -118,13 +118,13 @@ def renderizar_problemas(execucao, etapas: pd.DataFrame, checagens: pd.DataFrame
             "execução anterior. Detalhes abaixo.",
             icon=":material/warning:",
         )
-    if not componentes.eh_ausente(execucao["erro"]):
+    if not formatacao.eh_ausente(execucao["erro"]):
         st.error(f"Erro da execução: {execucao['erro']}", icon=":material/error:")
     for _, etapa in falhas.iterrows():
-        detalhe = etapa["detalhe"] if not componentes.eh_ausente(etapa["detalhe"]) else "sem detalhe"
+        detalhe = etapa["detalhe"] if not formatacao.eh_ausente(etapa["detalhe"]) else "sem detalhe"
         st.error(f"Falha em {etapa['camada']}.{etapa['tabela']}: {detalhe}", icon=":material/error:")
     for _, chk in reprovadas.sort_values("bloqueante", ascending=False, kind="stable").iterrows():
-        detalhe = f" ({chk['detalhe']})" if not componentes.eh_ausente(chk["detalhe"]) else ""
+        detalhe = f" ({chk['detalhe']})" if not formatacao.eh_ausente(chk["detalhe"]) else ""
         if chk["bloqueante"]:
             st.error(f"Checagem bloqueante reprovada: {chk['checagem']}{detalhe}", icon=":material/block:")
         else:
@@ -146,7 +146,7 @@ def renderizar_etapas(etapas: pd.DataFrame) -> None:
             "Descartadas": etapas["linhas_descartadas"],
             "Nulos": etapas["nulos"].map(formatar_nulos),
             "Duração": pd.to_numeric(etapas["duracao_ms"]) / 1000,  # em segundos
-            "Detalhe": etapas["detalhe"].map(lambda v: componentes.TRACO if componentes.eh_ausente(v) else v),
+            "Detalhe": etapas["detalhe"].map(lambda v: formatacao.TRACO if formatacao.eh_ausente(v) else v),
         }
     )
 
@@ -154,12 +154,12 @@ def renderizar_etapas(etapas: pd.DataFrame) -> None:
         return ["background-color: #fdecea; color: #7f1d1d" if linha["Status"] == "Falha" else "" for _ in linha]
 
     formatos = {
-        "Inseridas": componentes.formatar_numero,
-        "Atualizadas": componentes.formatar_numero,
-        "Descartadas": componentes.formatar_numero,
+        "Inseridas": formatacao.formatar_numero,
+        "Atualizadas": formatacao.formatar_numero,
+        "Descartadas": formatacao.formatar_numero,
         "Duração": formatar_duracao,
     }
-    estilizada = componentes.estilizar_tabela(tabela, formatos)
+    estilizada = formatacao.estilizar_tabela(tabela, formatos)
     componentes.renderizar_tabela(estilizada.apply(pintar_falha, axis=1))
 
 
@@ -176,7 +176,7 @@ def renderizar_checagens(checagens: pd.DataFrame) -> None:
             "Bloqueante": checagens["bloqueante"].map(lambda v: "Sim" if v else "Não"),
             "Camada": checagens["camada"],
             "Checagem": checagens["checagem"],
-            "Detalhe": checagens["detalhe"].map(lambda v: componentes.TRACO if componentes.eh_ausente(v) else v),
+            "Detalhe": checagens["detalhe"].map(lambda v: formatacao.TRACO if formatacao.eh_ausente(v) else v),
         }
     )
 
