@@ -146,13 +146,12 @@ def test_main_entrega_o_status_ao_actions_e_sai_com_0(monkeypatch, tmp_path, sta
 def test_aviso_de_parcial_casa_com_o_passo_dos_workflows(pasta_fixtures):
     """O avisos.yml acha a parcial pelo nome do passo: renomear de um lado só cala o aviso."""
     pasta = pasta_fixtures.parents[1] / ".github" / "workflows"
-    for nome in ("bcb.yml", "ibge.yml"):
-        texto = (pasta / nome).read_text(encoding="utf-8")
-        assert "        id: pipeline\n" in texto, nome
-        assert (
-            f"      - name: {PASSO_PARCIAL}\n"
-            "        if: steps.pipeline.outputs.status == 'parcial'\n"
-        ) in texto, nome
+    texto = (pasta / "pipeline.yml").read_text(encoding="utf-8")
+    assert "        id: pipeline\n" in texto
+    assert (
+        f"      - name: {PASSO_PARCIAL}\n"
+        "        if: steps.pipeline.outputs.status == 'parcial'\n"
+    ) in texto
     assert f"PASSO_PARCIAL: {PASSO_PARCIAL}\n" in (pasta / "avisos.yml").read_text(encoding="utf-8")
 
 
@@ -205,6 +204,17 @@ def test_encerrar_execucoes_travadas(conn_teste):
     assert db.encerrar_execucoes_travadas(conn_teste) == 0
 
 
+@pytest.mark.parametrize("nome, workflow", [("bcb.yml", "Pipeline BCB"), ("ibge.yml", "Pipeline IBGE")])
+def test_workflows_dos_pipelines_so_chamam_o_comum(pasta_fixtures, nome, workflow):
+    """Os passos ficam no pipeline.yml (issue #151); quem chama guarda o nome que o avisos.yml observa."""
+    pasta = pasta_fixtures.parents[1] / ".github" / "workflows"
+    texto = (pasta / nome).read_text(encoding="utf-8")
+    assert "    uses: ./.github/workflows/pipeline.yml\n" in texto and "steps:" not in texto
+    assert texto.startswith(f"name: {workflow}\n")
+    assert workflow in (pasta / "avisos.yml").read_text(encoding="utf-8").split("workflows: [")[1].split("]")[0]
+    assert "concurrency:\n  group: pipeline\n" in texto
+
+
 def test_limite_de_execucao_travada_passa_do_timeout_dos_workflows(pasta_fixtures):
     """Um limite menor marcaria como travada uma execução que ainda pode estar rodando."""
     pasta = pasta_fixtures.parents[1] / ".github" / "workflows"
@@ -212,7 +222,7 @@ def test_limite_de_execucao_travada_passa_do_timeout_dos_workflows(pasta_fixture
         int(linha.split(":")[1])
         for nome in ("bcb.yml", "ibge.yml")
         for linha in (pasta / nome).read_text(encoding="utf-8").splitlines()
-        if linha.strip().startswith("timeout-minutes:")
+        if linha.strip().startswith("timeout:")
     ]
     assert len(timeouts) == 2
     assert db.MINUTOS_EXECUCAO_TRAVADA > max(timeouts)

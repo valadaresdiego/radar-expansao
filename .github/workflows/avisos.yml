@@ -37,7 +37,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      # Nome do passo do bcb.yml e do ibge.yml que só roda quando o pipeline termina parcial.
+      # Nome do passo do pipeline.yml (chamado pelo bcb.yml e pelo ibge.yml) que só roda quando o pipeline termina parcial.
       PASSO_PARCIAL: Marcar execução parcial
     steps:
       - name: Montar o aviso de falha

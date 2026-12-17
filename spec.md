@@ -909,7 +909,8 @@ radar-expansao/
 │   ├── bcb.yml                 # cron dias úteis
 │   ├── ci.yml                  # lint e testes em todo PR e push na main, sem secrets (§9.4)
 │   ├── conferir_app.yml        # abre as 7 páginas do app publicado depois do deploy e toda semana (§9.4)
-│   └── ibge.yml                # cron semanal (segunda-feira)
+│   ├── ibge.yml                # cron semanal (segunda-feira)
+│   └── pipeline.yml            # passos do bcb.yml e do ibge.yml (workflow_call, §9.4)
 ├── src/
 │   ├── pipeline.py             # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
 │   ├── config.py               # lê .env
@@ -956,7 +957,7 @@ radar-expansao/
 ├── requirements.in             # dependências diretas do app, dos testes e do lint (§9.1)
 ├── requirements.txt            # gerado: tudo, com versões fixas; é o que o Streamlit Cloud instala
 ├── requirements-pipeline.in    # dependências diretas do pipeline
-├── requirements-pipeline.txt   # gerado: só o pipeline; é o que bcb.yml e ibge.yml instalam
+├── requirements-pipeline.txt   # gerado: só o pipeline; é o que o pipeline.yml instala
 └── .env.example
 ```
 
@@ -993,13 +994,13 @@ python -m ruff check src tests
 ### 9.4 Agendamento no GitHub Actions
 1. Subir o repositório para o GitHub.
 2. Em *Settings → Secrets and variables → Actions*, criar `SUPABASE_DB_URL` e, para o resumo por IA (opcional, §11.1), `GROQ_API_KEY`. Sem o secret o pipeline roda normalmente e pula o resumo.
-3. Os workflows `bcb.yml` e `ibge.yml` fazem checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e rodam `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
+3. Os workflows `bcb.yml` e `ibge.yml` têm a agenda, os inputs, o `concurrency`, o `timeout` e o nome que o `avisos.yml` observa. Os passos ficam num lugar só, o `pipeline.yml` (`on: workflow_call`, issue #151), que os dois chamam com `fonte`, `full`, `timeout` e os dois secrets. Ele faz checkout, instalam só as dependências do pipeline (`requirements-pipeline.txt`, Python 3.12, cache de pip com `cache-dependency-path` nesse arquivo) e roda `python -m src.pipeline --fonte <fonte> [--full]`. Detalhes comuns:
    - `permissions: contents: read`; actions fixadas pelo SHA do commit, com a versão em comentário (`# v7.0.1`), em versões que rodam no Node 24 (issue #121). O job tem a `SUPABASE_DB_URL`, e uma tag pode ser movida para outro código; o SHA, não. Para atualizar: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
    - `concurrency: { group: pipeline, cancel-in-progress: false }` nos dois: o segundo espera o primeiro terminar.
    - `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml` (a carga completa do IBGE faz ~111 chamadas, §6.2).
    - `SUPABASE_DB_URL` e `GROQ_API_KEY` vêm de `secrets` e entram só como variáveis de ambiente do job (secret inexistente vira string vazia, que o `config.py` trata como ausente). Os inputs do `workflow_dispatch` também passam por `env` (`FONTE`, `FULL`), nunca interpolados no script. O pipeline não loga a connection string (só `host:porta/banco`, em DEBUG).
    - O passo falha quando o pipeline sai com código 1 (status `falha`). `sucesso` e `parcial` saem com 0 (§11).
-   - O passo "Rodar o pipeline" tem `id: pipeline`, e o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT` (`pipeline.registrar_status_no_actions`). Com `parcial`, roda o passo **"Marcar execução parcial"**, que deixa uma anotação `::warning` na execução e é o que o `avisos.yml` procura (item 5). O nome é o contrato entre os arquivos: um teste (`test_aviso_de_parcial_casa_com_o_passo_dos_workflows`) confere que os três dizem o mesmo.
+   - O passo "Rodar o pipeline" tem `id: pipeline`, e o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT` (`pipeline.registrar_status_no_actions`). Com `parcial`, roda o passo **"Marcar execução parcial"**, que deixa uma anotação `::warning` na execução e é o que o `avisos.yml` procura (item 5). O nome é o contrato entre os arquivos: um teste (`test_aviso_de_parcial_casa_com_o_passo_dos_workflows`) confere que os dois dizem o mesmo.
 4. A conexão usa o **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, e os runners do GitHub não têm IPv6.
 5. **Avisos (`avisos.yml`, issue #82).** Abre uma issue atribuída ao dono do repositório. Se a issue do mesmo título ainda está aberta, comenta nela; por isso, feche-a quando resolver. Só considera issues abertas pelo `github-actions[bot]`, porque o repositório é público.
    - **Falha:** roda no `workflow_run` dos dois pipelines e da conferência do app (item 7) e avisa em qualquer conclusão diferente de `success` (inclusive timeout e cancelamento). Fica fora dos workflows observados para só ele ter `issues: write`, e não faz checkout nem recebe secrets. O `workflow_run` usa a versão do arquivo que está na `main`. Uma execução `parcial` sai com código 0 (§11) e cai no item seguinte.
