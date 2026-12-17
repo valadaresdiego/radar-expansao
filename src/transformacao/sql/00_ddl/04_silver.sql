@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS silver.fato_indicador_macro (
     PRIMARY KEY (indicador, data)
 );
 
+-- Regra de limpeza de toda a silver (spec.md §4 item 4): texto que não é número vira NULL, nunca zero.
+-- Cobre os símbolos do IBGE (-, .., ..., X) e vazio. [0-9], e não \d, para não aceitar outros alfabetos.
+CREATE OR REPLACE FUNCTION silver.fn_valor_numerico(p_texto text)
+RETURNS numeric
+LANGUAGE sql
+IMMUTABLE
+AS $$
+    SELECT CASE WHEN p_texto ~ '^-?[0-9]+(\.[0-9]+)?$' THEN p_texto::numeric END
+$$;
+
 COMMENT ON TABLE silver.dim_regiao IS 'Cinco regiões do IBGE, da API Localidades (spec.md §3.3)';
 COMMENT ON TABLE silver.dim_uf IS 'Vinte e sete UFs; uf_id são os 2 primeiros dígitos do código do município (spec.md §3.3)';
 COMMENT ON TABLE silver.dim_municipio IS 'Um município por linha; municipio_id é o código IBGE de 7 dígitos (spec.md §3.3)';
