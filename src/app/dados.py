@@ -27,6 +27,7 @@ import streamlit as st
 from psycopg.types.numeric import FloatLoader
 
 from src import config, db
+from src.app.mapa import orientar_geometria_d3
 
 log = logging.getLogger(__name__)
 
@@ -550,8 +551,14 @@ def ler_malha(uf: str | None = None, regiao: str | None = None) -> pd.DataFrame:
     """``gold.malha_municipio`` do recorte: ``municipio_id``, ``nome``, ``uf_sigla``, ``regiao_sigla`` e
     ``geometria`` (dict GeoJSON). ``uf``/``regiao`` ``None`` = sem filtro (Brasil: ~5,6 mil polígonos).
     Município sem malha não aparece; tabela vazia (malha ainda não carregada) → DataFrame vazio.
+
+    Os polígonos já saem na convenção do d3 (issue #105). A orientação fica aqui, dentro do cache, para ser
+    feita uma vez por recorte, e não a cada movimento de um slider de peso (issue #148).
     """
-    return executar_consulta(SQL_MALHA, {"uf": uf, "regiao": regiao})
+    malha = executar_consulta(SQL_MALHA, {"uf": uf, "regiao": regiao})
+    if not malha.empty:
+        malha["geometria"] = malha["geometria"].map(orientar_geometria_d3)
+    return malha
 
 
 # --- Resumo por IA (issue #40, PRD R15) ----------------------------------------------------
