@@ -1,0 +1,5 @@
+# Só o que o pipeline importa (python -m src.pipeline). O app também usa psycopg e python-dotenv.
+# As versões fixas saem daqui para o requirements-pipeline.txt (spec §9.1).
+requests
+psycopg[binary]>=3.1
+python-dotenv

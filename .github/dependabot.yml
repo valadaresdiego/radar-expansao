@@ -1,0 +1,28 @@
+# Atualização das versões fixas, uma vez por semana (issue #139, spec §9.1). O ci.yml valida cada PR.
+version: 2
+updates:
+  # "uv" recompila os requirements*.txt a partir dos .in, com as opções do cabeçalho de cada arquivo.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: tuesday
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      menores:
+        update-types: [minor, patch]
+    ignore:
+      # A versão do ruff também está no required-version do ruff.toml: suba as duas à mão.
+      - dependency-name: ruff
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: tuesday
+    commit-message:
+      prefix: chore(deps)
+    groups:
+      actions:
+        patterns: ['*']
