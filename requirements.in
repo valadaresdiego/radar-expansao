@@ -1,0 +1,13 @@
+# O .txt do pipeline, já com as versões fixas: assim os dois arquivos nunca divergem.
+# As versões fixas saem daqui para o requirements.txt (spec §9.1).
+-r requirements-pipeline.txt
+
+# Dashboard: o Streamlit Community Cloud instala o requirements.txt (spec §9.5)
+streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
+pandas
+plotly
+
+# Testes e lint
+pytest
+responses
+ruff==0.16.2  # a mesma versão do required-version do ruff.toml (issue #79)
