@@ -31,7 +31,7 @@ CORES_STATUS = {
 }
 ROTULOS_GATILHO = {"agenda": "Agenda", "manual": "Manual"}
 ROTULOS_ESCOPO = {"bcb": "BCB", "ibge": "IBGE", "todas": "Todas"}
-ROTULOS_MODO = {"incremental": "Incremental", "full": "Completa"}
+ROTULOS_MODO = {"incremental": "Incremental", "full": "Completa", "sem_coleta": "Sem coleta"}
 
 
 def formatar_duracao(segundos) -> str:

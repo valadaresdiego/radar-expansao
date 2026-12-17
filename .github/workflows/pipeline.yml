@@ -14,6 +14,10 @@ on:
         description: Carga completa (ignora os watermarks)
         type: boolean
         default: false
+      sem_coleta:
+        description: Refazer silver e gold a partir da bronze (ignora fonte e full)
+        type: boolean
+        default: false
       timeout:
         description: timeout-minutes do job
         type: number
@@ -37,6 +41,7 @@ jobs:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       FONTE: ${{ inputs.fonte }}
       FULL: ${{ inputs.full }}
+      SEM_COLETA: ${{ inputs.sem_coleta }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -55,6 +60,7 @@ jobs:
         run: |
           args=(--fonte "$FONTE")
           if [ "$FULL" = "true" ]; then args+=(--full); fi
+          if [ "$SEM_COLETA" = "true" ]; then args=(--sem-coleta); fi
           python -m src.pipeline "${args[@]}"
 
       # parcial sai com código 0 e o job fica verde. Este passo deixa um aviso na execução, e o

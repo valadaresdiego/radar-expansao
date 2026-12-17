@@ -3,6 +3,7 @@
 Uso::
 
     python -m src.pipeline --fonte bcb|ibge|todas [--full]
+    python -m src.pipeline --sem-coleta
 
 Uma execução abre ``ops.execucao`` (``rodando``), coleta as fontes pedidas para a bronze,
 roda ``10_silver/`` → ``90_qualidade/silver_*`` → ``20_gold/`` → ``90_qualidade/gold_*`` e
@@ -34,6 +35,10 @@ Carga incremental (spec.md §7): sem ``--full`` cada coletor parte do watermark 
 Sem dado novo nenhuma chamada de dados é feita, mas silver, qualidade e gold rodam do mesmo
 jeito e a execução fica registrada com 0 linhas novas. ``--full`` ignora os watermarks.
 ``ops.execucao.modo`` guarda ``incremental`` ou ``full``.
+
+Reprocessamento (issue #142, spec.md §7): ``--sem-coleta`` refaz silver e gold a partir da bronze, sem
+chamar o IBGE nem o BCB, com as mesmas checagens, o mesmo ROLLBACK e o mesmo registro. ``modo`` =
+``sem_coleta``; não conta como atualização dos dados no banner de frescor.
 
 Malha municipal (issue #38, spec.md §2.4, §7): depois do IBGE, ``coletar_malhas`` busca o GeoJSON de cada
 UF. Com ``--full`` todas; sem ele só as UFs que ainda não têm malha na bronze.
@@ -372,9 +377,10 @@ def finalizar_com_falha(
 
 def executar(
     conn: psycopg.Connection,
-    fonte: str,
+    fonte: str = "todas",
     full: bool = False,
     *,
+    sem_coleta: bool = False,
     gatilho: str | None = None,
     sessao: requests.Session | None = None,
     pausa: float | None = None,
@@ -383,25 +389,29 @@ def executar(
 ) -> Resultado:
     """Uma execução completa do pipeline. Exceção não tratada → ``falha`` gravada e relançada.
 
+    ``sem_coleta``: pula a coleta e refaz silver e gold com o que já está na bronze (``fonte`` fica ``todas``).
     ``reconectar`` abre uma conexão nova para gravar a ``falha`` quando ``conn`` caiu.
     ``data_final_bcb``: último dia pedido ao BCB; padrão = hoje. Os testes fixam a data por aqui.
     """
     if fonte not in FONTES:
         raise ValueError(f"Fonte inválida: {fonte!r} (use {', '.join(FONTES)})")
-    modo = "full" if full else "incremental"
+    if sem_coleta and (full or fonte != "todas"):
+        raise ValueError("sem_coleta refaz tudo a partir da bronze: não combina com fonte nem com full")
+    modo = "sem_coleta" if sem_coleta else "full" if full else "incremental"
     db.encerrar_execucoes_travadas(conn)
     execucao_id = db.iniciar_execucao(conn, gatilho or determinar_gatilho(), fonte, modo)
     try:
-        sessao = sessao or criar_sessao()
-        pausa = config.IBGE_PAUSA_SEGUNDOS if pausa is None else pausa
         falhas = 0
-        if fonte in ("ibge", "todas"):
-            falhas += coletar_ibge(conn, execucao_id, sessao, pausa, incremental=not full)
-            falhas += coletar_malhas(conn, execucao_id, sessao, pausa, incremental=not full)
-        if fonte in ("bcb", "todas"):
-            falhas += coletar_bcb(
-                conn, execucao_id, sessao, incremental=not full, data_final=data_final_bcb
-            )
+        if not sem_coleta:
+            sessao = sessao or criar_sessao()
+            pausa = config.IBGE_PAUSA_SEGUNDOS if pausa is None else pausa
+            if fonte in ("ibge", "todas"):
+                falhas += coletar_ibge(conn, execucao_id, sessao, pausa, incremental=not full)
+                falhas += coletar_malhas(conn, execucao_id, sessao, pausa, incremental=not full)
+            if fonte in ("bcb", "todas"):
+                falhas += coletar_bcb(
+                    conn, execucao_id, sessao, incremental=not full, data_final=data_final_bcb
+                )
         checagem_falhou = executar_transformacao(conn, execucao_id)
         if not checagem_falhou:  # gold nova e já confirmada; resumo_ia.executar nunca levanta (spec.md §11.1)
             resumo_ia.executar(conn, execucao_id)
@@ -419,7 +429,13 @@ def montar_parser() -> argparse.ArgumentParser:
         prog="python -m src.pipeline",
         description="Coleta as APIs para a bronze e reconstrói silver e gold, com registro em ops.",
     )
-    parser.add_argument("--fonte", required=True, choices=FONTES, help="quais fontes coletar")
+    origem = parser.add_mutually_exclusive_group(required=True)
+    origem.add_argument("--fonte", choices=FONTES, help="quais fontes coletar")
+    origem.add_argument(
+        "--sem-coleta",
+        action="store_true",
+        help="não chama o IBGE nem o BCB: refaz silver e gold a partir da bronze",
+    )
     parser.add_argument(
         "--full",
         action="store_true",
@@ -429,11 +445,18 @@ def montar_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = montar_parser().parse_args(argv)
+    parser = montar_parser()
+    args = parser.parse_args(argv)
+    if args.sem_coleta and args.full:
+        parser.error("--full busca todo o histórico nas APIs: não combina com --sem-coleta")
     try:
         with db.conectar(autocommit=True) as conn:
             resultado = executar(
-                conn, args.fonte, args.full, reconectar=lambda: db.conectar(autocommit=True)
+                conn,
+                args.fonte or "todas",
+                args.full,
+                sem_coleta=args.sem_coleta,
+                reconectar=lambda: db.conectar(autocommit=True),
             )
     except Exception:
         log.exception("Pipeline interrompido")

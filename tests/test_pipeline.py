@@ -15,7 +15,7 @@ from src import db, pipeline
 from src.ingestao import ibge
 from src.ingestao.http import criar_sessao
 from src.transformacao import runner
-from tests.apoio import DATA_REFERENCIA
+from tests.apoio import DATA_REFERENCIA, completar_ufs, gravar_localidades, montar_localidades_de
 
 URL_432 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados"
 URL_10813 = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.10813/dados"
@@ -407,6 +407,53 @@ def test_checagem_bloqueante_da_gold_faz_rollback_e_fica_parcial(
         ("reprova", "gold", True, False, "motivo"),
         ("alerta", "gold", False, False, "teste"),
     ]
+
+
+def test_sem_coleta_refaz_silver_e_gold_sem_chamar_api(conn_teste, mock_http, carregado, macro, pop_mg, pop_mt):
+    """Issue #142: nenhuma rota no mock, então qualquer requisição quebraria. Bronze real, SQL real."""
+    gravar_localidades(conn_teste, completar_ufs(montar_localidades_de(pop_mg, pop_mt)))
+    conn_teste.execute("UPDATE silver.fato_indicador_municipal SET valor = 1 WHERE indicador = 'populacao_estimada'")
+
+    resultado = pipeline.executar(conn_teste, sem_coleta=True, gatilho="manual")
+
+    assert len(mock_http.calls) == 0
+    status, finalizado_em, erro, _, escopo, modo = ler_execucao(conn_teste, resultado.execucao_id)
+    assert (status, erro, escopo, modo) == ("sucesso", None, "todas", "sem_coleta") and finalizado_em is not None
+    etapas = ler_etapas(conn_teste, resultado.execucao_id)
+    assert {e[0] for e in etapas} == {"silver", "gold"} and all(e[2] == "sucesso" for e in etapas)
+    # A silver voltou a ser o que está na bronze, e a gold foi montada sobre ela.
+    minimo = conn_teste.execute(
+        "SELECT min(valor) FROM silver.fato_indicador_municipal WHERE indicador = 'populacao_estimada'"
+    ).fetchone()[0]
+    assert minimo > 1
+    assert conn_teste.execute("SELECT count(*) FROM gold.indicadores_municipio").fetchone()[0] == 853 + 1 + 25  # MG, Boa Esperança do Norte e uma por UF
+
+
+def test_sem_coleta_com_checagem_bloqueante_desfaz_a_gold(conn_teste, mock_http, sem_pastas_sql):
+    (sem_pastas_sql / "20_gold" / "01_x.sql").write_text(
+        "INSERT INTO ops.execucao_etapa (execucao_id, camada, tabela, status)"
+        " VALUES (current_setting('radar.execucao_id')::uuid, 'gold', 'gravado_pela_gold', 'sucesso');",
+        encoding="utf-8",
+    )
+    escrever_checagem_gold(sem_pastas_sql, "gold_1.sql", "reprova", passou=False)
+    resultado = pipeline.executar(conn_teste, sem_coleta=True, gatilho="manual")
+    assert resultado.status == "parcial"
+    assert [e[1] for e in ler_etapas(conn_teste, resultado.execucao_id)] == ["transacao_gold"]
+
+
+@pytest.mark.parametrize("opcoes", [{"full": True}, {"fonte": "bcb"}])
+def test_sem_coleta_nao_combina_com_fonte_nem_full(opcoes):
+    with pytest.raises(ValueError, match="sem_coleta"):
+        pipeline.executar(None, sem_coleta=True, **opcoes)
+
+
+@pytest.mark.parametrize(
+    "argv", [[], ["--fonte", "bcb", "--sem-coleta"], ["--sem-coleta", "--full"]], ids=["nada", "com_fonte", "com_full"]
+)
+def test_cli_exige_fonte_ou_sem_coleta(argv, capsys):
+    with pytest.raises(SystemExit) as saida:
+        pipeline.main(argv)
+    assert saida.value.code == 2
 
 
 def test_checagem_nao_bloqueante_da_gold_nao_desfaz(conn_teste, mock_http, pasta_fixtures, sem_pastas_sql):

@@ -162,6 +162,8 @@ python -m src.pipeline --fonte todas --full
 streamlit run src/app/main.py
 ```
 
+**Reprocessar sem chamar as APIs:** `python -m src.pipeline --sem-coleta` refaz silver e gold a partir da bronze, com as mesmas checagens. Use depois de mudar uma regra de transformação.
+
 As variáveis de ambiente estão em [`.env.example`](.env.example) e no `spec.md` §10. A chave do Groq (`GROQ_API_KEY`) é opcional: sem ela o pipeline roda normalmente e pula o resumo por IA.
 
 **Deploy:**
