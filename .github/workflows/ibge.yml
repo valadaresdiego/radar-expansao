@@ -1,10 +1,11 @@
 name: Pipeline IBGE
 
-# Agenda (segunda, 10:00 de Brasília) e disparo manual. Spec §7, §9.4, ADR-1.
+# Agenda (segunda, a partir das 10:53 de Brasília) e disparo manual. Spec §7, §9.4, ADR-1.
+# O GitHub atrasa a agenda, mais ainda no minuto 0 de cada hora: o horário é aproximado (issue #140).
 # O gatilho gravado em ops.execucao vem de GITHUB_EVENT_NAME (schedule -> agenda).
 on:
   schedule:
-    - cron: '0 13 * * 1'
+    - cron: '53 13 * * 1'
   workflow_dispatch:
     inputs:
       fonte:

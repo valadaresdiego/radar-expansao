@@ -1,10 +1,11 @@
 name: Pipeline BCB
 
-# Agenda (dias úteis, 09:00 de Brasília) e disparo manual. Spec §7, §9.4, ADR-1.
+# Agenda (dias úteis, a partir das 09:23 de Brasília) e disparo manual. Spec §7, §9.4, ADR-1.
+# O GitHub atrasa a agenda, mais ainda no minuto 0 de cada hora: o horário é aproximado (issue #140).
 # O gatilho gravado em ops.execucao vem de GITHUB_EVENT_NAME (schedule -> agenda).
 on:
   schedule:
-    - cron: '0 12 * * 1-5'
+    - cron: '23 12 * * 1-5'
   workflow_dispatch:
     inputs:
       fonte:
