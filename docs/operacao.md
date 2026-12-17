@@ -38,7 +38,7 @@ O `avisos.yml` abre uma issue atribuída ao dono do repositório. Enquanto a iss
 | Título da issue | O que aconteceu | O que fazer |
 |---|---|---|
 | `Falha no Pipeline BCB` / `Pipeline IBGE` | O workflow terminou com qualquer conclusão diferente de `success`, inclusive timeout e cancelamento | Abrir o link, ver o passo que falhou, corrigir e disparar de novo. O app segue com a gold anterior |
-| `Execução parcial no <workflow>` | O workflow ficou verde, mas uma partição ou série falhou na coleta, ou uma checagem bloqueante reprovou | Na página Status, escolher a execução e ver as etapas com `falha` e as checagens reprovadas. Partição isolada costuma voltar na execução seguinte: se ela terminar em `sucesso`, fechar a issue |
+| `Execução parcial no <workflow>` | O workflow ficou verde, mas uma partição ou série falhou na coleta, ou uma checagem bloqueante reprovou | O motivo de cada falha de coleta está no log da execução (`Falha de coleta em …`). As checagens reprovadas estão na página Status, que pode levar até 1 hora para mostrar a execução nova, por causa do cache. Partição isolada costuma voltar na execução seguinte: se ela terminar em `sucesso`, fechar a issue |
 | `Falha no Conferir app publicado` | Uma das 7 páginas do link público não abriu direito | Ver [Uma página falhou](#uma-página-falhou) |
 | `A agenda do pipeline pode ser desativada por inatividade` | 45 dias sem commit na `main`; com 60, o GitHub desativa os workflows agendados | Fazer um commit na `main`. Se já desativou: `gh workflow enable bcb.yml`, e o mesmo com `ibge.yml`, `conferir_app.yml` e `avisos.yml` |
 

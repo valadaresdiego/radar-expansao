@@ -7,6 +7,9 @@ Retry (``urllib3.Retry``): 3 tentativas, só ``GET``, só 429/502/503/504 e os e
 de CDN 520/522/524. O HTTP 500 **não** é repetido: no IBGE ele sinaliza partição grande demais e é
 determinístico; quem chama bissecta a partição (spec.md §6.1).
 
+Resposta de sucesso com corpo que não é JSON (vazio ou HTML; issue #186) também é repetida no ``GET``,
+com as tentativas e o backoff da sessão. O urllib3 só olha o status, então essa repetição é feita aqui.
+
 Backoff: o urllib3 2.x dorme ``backoff_factor * 2**(n-1)`` e não dorme antes da
 primeira repetição. Com ``backoff_factor=1`` as esperas são 0, 2 e 4 s.
 
@@ -37,6 +40,7 @@ BACKOFF_FATOR = 1.0
 STATUS_REPETIVEIS = (429, 502, 503, 504, 520, 522, 524)  # 52x: a CDN do IBGE não alcançou a origem (issue #180)
 STATUS_REPETIVEIS_API = (429, 500, 502, 503, 504, 529)
 TAMANHO_MAX_MENSAGEM = 300
+TAMANHO_MAX_TRECHO = 150  # começo do corpo que não é JSON, na mensagem de erro
 
 
 class ErroColeta(Exception):
@@ -111,12 +115,34 @@ def extrair_retry_after(resposta: requests.Response) -> float | None:
     return valor if valor >= 0 else None
 
 
+def por_em_uma_linha(texto: str) -> str:
+    """Texto sem quebras de linha nem caracteres de controle: vai para o log do Actions e para o Postgres."""
+    return " ".join("".join(c if c.isprintable() else " " for c in texto).split())
+
+
 def extrair_mensagem(resposta: requests.Response) -> str:
-    """Mensagem de erro da API (corpo da resposta), truncada; cai no motivo HTTP."""
-    texto = (resposta.text or "").strip()
+    """Mensagem de erro da API (corpo da resposta), numa linha e truncada; cai no motivo HTTP."""
+    texto = por_em_uma_linha(resposta.text or "")
     if not texto:
         texto = resposta.reason or "sem mensagem"
     return texto[:TAMANHO_MAX_MENSAGEM]
+
+
+def descrever_corpo_invalido(resposta: requests.Response) -> str:
+    """Mensagem de uma resposta de sucesso que não é JSON: ``Content-Type`` e o começo do corpo."""
+    tipo = resposta.headers.get("Content-Type") or "ausente"
+    try:
+        texto = resposta.content.decode("utf-8")
+    except UnicodeDecodeError:  # sem charset no cabeçalho, o requests leria um HTML em UTF-8 como Latin-1
+        texto = resposta.text
+    trecho = por_em_uma_linha(texto)[:TAMANHO_MAX_TRECHO]
+    return f"Resposta não é JSON (Content-Type: {tipo}): {trecho or 'corpo vazio'}"[:TAMANHO_MAX_MENSAGEM]
+
+
+def _esperas_da_sessao(sessao: requests.Session, url: str) -> list[float]:
+    """Segundos antes de cada repetição, pela política de retry da sessão (0, 2 e 4 s em ``criar_sessao``)."""
+    retry = sessao.get_adapter(url).max_retries
+    return [0 if n == 0 else retry.backoff_factor * 2**n for n in range(retry.total or 0)]
 
 
 def obter_json(
@@ -159,11 +185,22 @@ def _requisitar_json(
     headers: dict[str, str] | None = None,
 ) -> RespostaJson:
     timeout = config.HTTP_TIMEOUT if timeout is None else timeout
+    # O POST não é repetido: cada chamada à API de IA gasta cota.
+    esperas = _esperas_da_sessao(sessao, url) if metodo == "GET" else []
     inicio = time.monotonic()
     try:
-        resposta = sessao.request(metodo, url, params=params, json=corpo, headers=headers, timeout=timeout)
-        resposta.raise_for_status()
-        dados = resposta.json()
+        while True:
+            resposta = sessao.request(metodo, url, params=params, json=corpo, headers=headers, timeout=timeout)
+            resposta.raise_for_status()
+            try:
+                dados = resposta.json()
+                break
+            except requests.exceptions.JSONDecodeError as erro:
+                mensagem = descrever_corpo_invalido(resposta)
+                if not esperas:
+                    raise ErroColeta(url, resposta.status_code, mensagem) from erro
+                logger.warning("%s %s: %s; repetindo", metodo, resposta.url, mensagem)
+                time.sleep(esperas.pop(0))
     except requests.HTTPError as erro:
         r = erro.response
         status = r.status_code if r is not None else None
@@ -175,7 +212,7 @@ def _requisitar_json(
         raise ErroColeta(url, None, f"Timeout após {timeout} s") from erro
     except requests.ConnectionError as erro:
         raise ErroColeta(url, None, f"Falha de conexão: {type(erro).__name__}") from erro
-    except requests.RequestException as erro:  # inclui JSON inválido e RetryError
+    except requests.RequestException as erro:  # inclui RetryError
         status = resposta.status_code if "resposta" in locals() else None
         raise ErroColeta(url, status, f"{type(erro).__name__}: {erro}"[:TAMANHO_MAX_MENSAGEM]) from erro
     duracao = time.monotonic() - inicio
