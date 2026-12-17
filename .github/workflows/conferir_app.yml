@@ -9,6 +9,7 @@ on:
     paths:
       - src/app/**
       - src/config.py
+      - src/criterios.py
       - src/db.py
       - requirements*.txt
       # O próprio verificador: assim a mudança dele já é provada no merge.

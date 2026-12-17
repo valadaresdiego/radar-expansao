@@ -19,6 +19,7 @@ from src.app import recarga
 recarga.descartar_modulos_antigos()  # antes dos módulos que podem estar antigos depois de um deploy (issue #158)
 
 from src.app import componentes, dados
+from src.criterios import CRITERIOS, identificar_criterio_principal
 
 TOP_N = 5
 
@@ -54,10 +55,10 @@ def descrever_recorte(filtros: componentes.Filtros, regioes: dict[str, str]) -> 
 def montar_motivo(linha: pd.Series) -> str:
     """"Destaque: poder de compra (PIB per capita, nota 87 de 100)": o critério de maior contribuição da
     cidade e o indicador que puxou a nota, em linguagem simples (issue #83)."""
-    chave = componentes.identificar_criterio_principal(linha)
+    chave = identificar_criterio_principal(linha)
     if chave is None:
         return componentes.TRACO
-    criterio = componentes.CRITERIOS[chave]
+    criterio = CRITERIOS[chave]
     nota = componentes.formatar_numero(linha.get(criterio.coluna_nota), 0)
     return f"Destaque: {criterio.nome.lower()} ({criterio.indicador_curto}, nota {nota} de 100)"
 
@@ -112,9 +113,9 @@ def renderizar_pesos() -> None:
     if pesos.empty:
         return
     partes = [
-        f"{componentes.CRITERIOS[linha.criterio].nome} {componentes.formatar_peso(linha.peso)}"
+        f"{CRITERIOS[linha.criterio].nome} {componentes.formatar_peso(linha.peso)}"
         for linha in pesos.itertuples()
-        if linha.criterio in componentes.CRITERIOS
+        if linha.criterio in CRITERIOS
     ]
     st.caption(f"Nota final de 0 a 100 = soma das notas de cada critério vezes o peso: {'; '.join(partes)}.")
 
