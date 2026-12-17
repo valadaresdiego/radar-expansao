@@ -110,11 +110,13 @@ flowchart LR
 | **ops** | Cada execução, cada etapa (linhas, nulos, duração) e cada checagem de qualidade. |
 
 **Atualização automática** (`.github/workflows/`):
-- `bcb.yml`: dias úteis, às 9h de Brasília. Busca só as datas novas do SGS e reconstrói a gold.
-- `ibge.yml`: segundas-feiras, às 10h de Brasília. Compara os períodos de cada tabela do IBGE com o último salvo e busca só o que é novo; também coleta a malha das UFs que ainda não têm.
+- `bcb.yml`: dias úteis, agendado para as 9h23 de Brasília. Busca só as datas novas do SGS e reconstrói a gold.
+- `ibge.yml`: segundas-feiras, agendado para as 10h53 de Brasília. Compara os períodos de cada tabela do IBGE com o último salvo e busca só o que é novo; também coleta a malha das UFs que ainda não têm.
 - `conferir_app.yml`: abre as 7 páginas do app publicado depois de cada push que o altera e toda quarta, e falha se alguma mostrar erro ou vier vazia.
 - `avisos.yml`: abre uma issue quando um desses três falha, ou quando a `main` passa 45 dias sem commit (com 60, o GitHub desativa a agenda).
 - `ci.yml`: lint (`ruff`) e testes (`pytest`, com um Postgres descartável) em todo pull request e push na `main`, sem nenhum secret.
+
+O horário é aproximado: o GitHub costuma atrasar a agenda em várias horas, e o IBGE pode rodar só na terça (`spec.md` §7).
 
 Os dois pipelines não rodam ao mesmo tempo: o segundo espera o primeiro terminar. Uma falha numa partição não derruba as outras, e a gold anterior é preservada se uma checagem bloqueante reprovar.
 

@@ -11,7 +11,7 @@ on:
     workflows: [Pipeline BCB, Pipeline IBGE, Conferir app publicado]
     types: [completed]
   schedule:
-    - cron: '0 11 * * 1'
+    - cron: '13 11 * * 1'
   workflow_dispatch:
     inputs:
       dias:
