@@ -270,6 +270,19 @@ def test_buraco_e_multipolygon_seguem_a_convencao_do_d3():
     assert orientada["coordinates"][1][0] == ilha  # o que já está certo não muda
 
 
+def test_malha_e_orientada_uma_vez_por_recorte(banco_falso, monkeypatch):
+    """Issue #148: mexer num peso refaz a figura, mas não a orientação dos polígonos."""
+    orientadas = []
+    monkeypatch.setattr(dados, "orientar_geometria_d3", lambda g: orientadas.append(1) or orientar_geometria_d3(g))
+    app = rodar()
+    antes = mapa(app)
+    assert len(orientadas) == NO_RANKING + FORA
+    app.slider[0].set_value(31).run()
+    assert not app.exception
+    assert mapa(app) == antes
+    assert len(orientadas) == NO_RANKING + FORA
+
+
 def test_figura_do_mapa_leva_os_aneis_na_convencao_do_d3(banco_falso):
     figura = mapa(rodar())
     for camada in figura.data:

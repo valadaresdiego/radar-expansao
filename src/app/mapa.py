@@ -45,6 +45,8 @@ def orientar_geometria_d3(geometria: dict) -> dict:
 def montar_mapa(ranking: pd.DataFrame, malha: pd.DataFrame) -> go.Figure:
     """Choropleth dos municípios da ``malha`` (o recorte do filtro), sem mapa base externo.
 
+    ``malha`` vem de ``dados.ler_malha``, com os polígonos já orientados para o d3.
+
     Quem está em ``ranking`` (o mesmo DataFrame da tela) é colorido pela nota final (0 a 100); os demais
     municípios do recorte (fora da faixa ou sem dados) ficam em cinza. Cada grupo vira uma camada com as
     próprias geometrias, para cada polígono ser enviado ao navegador uma vez só.
@@ -61,7 +63,7 @@ def montar_mapa(ranking: pd.DataFrame, malha: pd.DataFrame) -> go.Figure:
                     "type": "Feature",
                     "id": mid,
                     "properties": {},
-                    "geometry": orientar_geometria_d3(geo),  # anel externo horário (#105)
+                    "geometry": geo,  # já na convenção do d3: dados.ler_malha
                 }
                 for mid, geo in zip(linhas["municipio_id"], linhas["geometria"])
             ],
