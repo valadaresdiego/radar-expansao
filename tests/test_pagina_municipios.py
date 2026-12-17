@@ -156,8 +156,6 @@ def test_busca_com_e_sem_acento(app_falso):
     app.text_input[0].set_value("JUIZ DE FORA").run()
     assert nomes_na_tabela(app) == ["Juiz de Fora"]
     # Com acento digitado e nome sem acento, e o inverso (nome com acento, busca sem).
-    app.sidebar.number_input[0].set_value(0).run()
-    app.sidebar.number_input[1].set_value(1000).run()
     app.text_input[0].set_value("uberlandia").run()
     assert nomes_na_tabela(app) == ["Uberlândia"]
     app.text_input[0].set_value("Uberlândia").run()
@@ -166,12 +164,34 @@ def test_busca_com_e_sem_acento(app_falso):
     assert nomes_na_tabela(app) == ["São João del-Rei"]
 
 
-def test_busca_sem_resultado_mostra_mensagem_de_filtro_vazio(app_falso):
+def test_busca_acha_cidade_fora_da_faixa_e_leva_aos_indicadores(app_falso):
+    """Com o filtro padrão (MG, 100 a 500 mil), Uberlândia (700 mil) aparece na busca (issue #153)."""
+    app = rodar()
+    app.text_input[0].set_value("uberlandia").run()
+    assert not app.exception
+    assert [h.value for h in app.main.header] == ["Uberlândia (MG)"]
+    assert "700.000" in [m.value for m in app.metric]
+    assert "1 município(s), 1 fora da faixa de população do filtro." in texto_da_pagina(app)
+    # Dentro da faixa, sem o aviso; com a busca apagada, a faixa volta a valer.
+    app.text_input[0].set_value("juiz").run()
+    assert "fora da faixa de população do filtro" not in texto_da_pagina(app)
+    app.text_input[0].set_value("  ").run()
+    assert "Uberlândia" not in nomes_na_tabela(app)
+
+
+def test_busca_sem_resultado_diz_o_que_fazer(app_falso):
     app = rodar()
     app.text_input[0].set_value("zzzz").run()
     assert not app.exception
-    assert any("Nenhum município nesta faixa" in i.value for i in app.info)
+    assert any("Nenhum município com “zzzz” no nome" in i.value for i in app.info)
     assert not [s for s in app.selectbox if s.label == "Município selecionado"]
+
+
+def test_faixa_sem_municipio_mostra_mensagem_de_filtro_vazio(app_falso, monkeypatch):
+    monkeypatch.setattr(dados, "ler_indicadores", lambda uf=None, regiao=None: INDICADORES.iloc[:1])
+    app = rodar()
+    assert not app.exception
+    assert any("Nenhum município nesta faixa" in i.value for i in app.info)
 
 
 def test_municipio_sem_dados_mostra_traco_e_motivo_nunca_zero(app_falso):
