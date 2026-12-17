@@ -41,7 +41,7 @@
 | `src/conferir_app.py` | Abre as páginas do app publicado num navegador headless; só o `conferir_app.yml` o roda. |
 | `src/criterios.py` | Os 4 critérios do ranking (textos) e a regra do "principal motivo". O app e o pipeline importam daqui; sem `streamlit` nem `pandas`. |
 | `src/resumo_ia.py` | Resumo por IA (R15): passo do pipeline depois da gold; único módulo que usa `GROQ_API_KEY`. |
-| `.github/workflows/` | `bcb.yml` e `ibge.yml` (cron); `avisos.yml` (abre issue de falha, execução parcial ou inatividade); `ci.yml` (lint e testes em todo PR, sem secrets); `conferir_app.yml` (confere o app publicado depois do deploy). |
+| `.github/workflows/` | `bcb.yml` e `ibge.yml` (cron), que chamam os passos do `pipeline.yml`; `avisos.yml` (abre issue de falha, execução parcial ou inatividade); `ci.yml` (lint e testes em todo PR, sem secrets); `conferir_app.yml` (confere o app publicado depois do deploy). |
 | `tests/` | pytest; `tests/fixtures/` guarda respostas reais das APIs em JSON. |
 | `prompts/` | Prompts versionados. |
 

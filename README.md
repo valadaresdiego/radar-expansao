@@ -190,7 +190,7 @@ docker compose down                # apaga o banco de teste
 
 ```
 radar-expansao/
-├── .github/workflows/     # bcb.yml e ibge.yml (cron), avisos.yml, conferir_app.yml, ci.yml (lint e testes)
+├── .github/workflows/     # bcb.yml e ibge.yml (cron), pipeline.yml (passos dos dois), avisos.yml, conferir_app.yml, ci.yml (lint e testes)
 ├── src/
 │   ├── pipeline.py        # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
 │   ├── config.py, db.py   # leitura do .env e conexão

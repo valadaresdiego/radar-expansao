@@ -28,37 +28,12 @@ concurrency:
 
 jobs:
   pipeline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-      # Opcional: sem o secret, o pipeline pula o resumo por IA (spec §11.1).
-      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+    uses: ./.github/workflows/pipeline.yml
+    with:
       # Agendado não tem inputs: cai no padrão do workflow.
-      FONTE: ${{ inputs.fonte || 'bcb' }}
-      FULL: ${{ inputs.full && 'true' || 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: requirements-pipeline.txt
-
-      - name: Instalar dependências
-        # Só o pipeline: o app e os testes ficam no requirements.txt (spec §9.1).
-        run: pip install -r requirements-pipeline.txt
-
-      - name: Rodar o pipeline
-        id: pipeline
-        run: |
-          args=(--fonte "$FONTE")
-          if [ "$FULL" = "true" ]; then args+=(--full); fi
-          python -m src.pipeline "${args[@]}"
-
-      # parcial sai com código 0 e o job fica verde. Este passo deixa um aviso na execução, e o
-      # avisos.yml procura este nome para abrir a issue (issue #120, spec §9.4): renomeie nos dois.
-      - name: Marcar execução parcial
-        if: steps.pipeline.outputs.status == 'parcial'
-        run: echo "::warning title=Execução parcial::O pipeline terminou parcial (coleta com falha ou checagem bloqueante reprovada). Veja a página Status do app."
+      fonte: ${{ inputs.fonte || 'bcb' }}
+      full: ${{ inputs.full || false }}
+      timeout: 20
+    secrets:
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
