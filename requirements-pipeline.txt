@@ -6,9 +6,9 @@ charset-normalizer==3.5.3
     # via requests
 idna==3.22
     # via requests
-psycopg==3.3.10
+psycopg==3.3.11
     # via -r requirements-pipeline.in
-psycopg-binary==3.3.10 ; implementation_name != 'pypy'
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via psycopg
 python-dotenv==1.2.4
     # via -r requirements-pipeline.in
