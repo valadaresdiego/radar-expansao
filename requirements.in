@@ -3,7 +3,7 @@
 -r requirements-pipeline.txt
 
 # Dashboard: o Streamlit Community Cloud instala o requirements.txt (spec §9.5)
-streamlit>=1.52  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
+streamlit>=1.69.0  # st.dataframe(placeholder=...): ausente aparece como "—" nas tabelas
 pandas
 plotly
 psycopg-pool  # conexão reusada entre as consultas do app (issue #150)
