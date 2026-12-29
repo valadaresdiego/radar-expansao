@@ -80,7 +80,9 @@ uv pip compile --universal --python-version 3.12 requirements.in -o requirements
 ```
 Com `--upgrade`, as versões sobem.
 
-As actions são fixadas pelo SHA, com a versão em comentário, porque uma tag pode ser movida para outro código. Para achar o SHA de uma versão: `gh api repos/actions/<action>/commits/<tag> --jq .sha`. O Postgres do `ci.yml` vem do espelho `public.ecr.aws/docker/library`, porque o pull anônimo do Docker Hub responde 429 nos runners do GitHub.
+As actions são fixadas pelo SHA, com a versão em comentário, porque uma tag pode ser movida para outro código. Para achar o SHA de uma versão: `gh api repos/actions/<action>/commits/<tag> --jq .sha`.
+
+O Postgres do `ci.yml` é o do `compose.yaml`; para mudar a versão, edite só lá. Os registros públicos às vezes recusam o download nos runners do GitHub (`429`, `Data limit exceeded`), então o passo "Subir o banco de teste" tenta o ECR público, o `mirror.gcr.io` e o Docker Hub, em três rodadas. Se todos recusarem, o job falha com "Nenhum registro entregou": espere alguns minutos e rode de novo com `gh run rerun <id> --failed`.
 
 ## Riscos de operação
 | Risco | Impacto | O que protege e o que fazer |

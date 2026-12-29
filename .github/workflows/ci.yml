@@ -21,27 +21,8 @@ jobs:
   testes:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        # A mesma imagem oficial do compose.yaml, pelo espelho público da AWS:
-        # o pull anônimo do Docker Hub responde 429 nos runners compartilhados.
-        image: public.ecr.aws/docker/library/postgres:17-alpine
-        env:
-          POSTGRES_DB: radar_teste
-          POSTGRES_USER: postgres
-          POSTGRES_HOST_AUTH_METHOD: trust  # só o job enxerga a porta, e o banco não guarda nada que importe
-          TZ: UTC
-          PGTZ: UTC
-        ports:
-          - 5432:5432
-        options: >-
-          --tmpfs /var/lib/postgresql/data
-          --health-cmd "pg_isready -U postgres -d radar_teste"
-          --health-interval 2s
-          --health-timeout 3s
-          --health-retries 15
     env:
-      TEST_DB_URL: postgresql://postgres@127.0.0.1:5432/radar_teste
+      TEST_DB_URL: postgresql://postgres@127.0.0.1:5433/radar_teste
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -59,6 +40,24 @@ jobs:
 
       - name: Lint
         run: python -m ruff check src tests
+
+      - name: Subir o banco de teste
+        # O mesmo Postgres do compose.yaml. Os registros públicos limitam o download anônimo nos
+        # runners compartilhados, então a imagem vem do primeiro que responder (issue #193).
+        run: |
+          imagem=$(docker compose config --images)
+          for pausa in 0 10 30; do
+            sleep "$pausa"
+            for registro in public.ecr.aws/docker/library mirror.gcr.io/library docker.io/library; do
+              if timeout 60 docker pull --quiet "$registro/$imagem"; then
+                docker tag "$registro/$imagem" "$imagem"
+                docker compose up -d --wait --pull never
+                exit 0
+              fi
+            done
+          done
+          echo "::error title=Imagem do Postgres::Nenhum registro entregou $imagem. Rode o job de novo."
+          exit 1
 
       - name: Conferir o banco de teste
         # Sem banco, os testes de integração viram skip e o pytest sai verde: aqui o job falha antes.
