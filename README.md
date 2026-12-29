@@ -113,7 +113,7 @@ flowchart LR
 - `bcb.yml`: dias úteis, agendado para as 9h23 de Brasília. Busca só as datas novas do SGS e reconstrói a gold.
 - `ibge.yml`: segundas-feiras, agendado para as 10h53 de Brasília. Compara os períodos de cada tabela do IBGE com o último salvo e busca só o que é novo; também coleta a malha das UFs que ainda não têm.
 - `conferir_app.yml`: abre as 7 páginas do app publicado depois de cada push que o altera e toda quarta, e falha se alguma mostrar erro ou vier vazia.
-- `avisos.yml`: abre uma issue quando um desses três falha, ou quando a `main` passa 45 dias sem commit (com 60, o GitHub desativa a agenda).
+- `avisos.yml`: abre uma issue quando um desses três falha, quando um pipeline termina parcial (alguma coleta falhou ou uma checagem bloqueante reprovou) ou quando a `main` passa 45 dias sem commit (com 60, o GitHub desativa a agenda).
 - `ci.yml`: lint (`ruff`) e testes (`pytest`, com um Postgres descartável) em todo pull request e push na `main`, sem nenhum secret.
 
 O horário é aproximado: o GitHub costuma atrasar a agenda em várias horas, e o IBGE pode rodar só na terça (`spec.md` §7).
@@ -194,8 +194,9 @@ docker compose down                # apaga o banco de teste
 radar-expansao/
 ├── .github/workflows/     # bcb.yml e ibge.yml (cron), pipeline.yml (passos dos dois), avisos.yml, conferir_app.yml, ci.yml (lint e testes)
 ├── src/
-│   ├── pipeline.py        # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full]
+│   ├── pipeline.py        # CLI: python -m src.pipeline --fonte bcb|ibge|todas [--full] ou --sem-coleta
 │   ├── config.py, db.py   # leitura do .env e conexão
+│   ├── criterios.py       # os 4 critérios do ranking (textos) e o principal motivo de cada cidade
 │   ├── conferir_app.py    # confere as páginas do app publicado
 │   ├── resumo_ia.py       # resumo por IA (Groq), depois da gold
 │   ├── ingestao/          # Python + requests: APIs → bronze (http.py centraliza retry e timeout)
