@@ -803,14 +803,14 @@ Configuração, disparo manual, avisos e como testá-los: [`docs/operacao.md`](d
 | `bcb.yml`, `ibge.yml` | cron (§7) e `workflow_dispatch` | Têm a agenda, os inputs e o `concurrency`, e chamam o `pipeline.yml` |
 | `pipeline.yml` | `workflow_call` (#151) | Os passos dos dois: instala o `requirements-pipeline.txt` e roda `python -m src.pipeline` |
 | `avisos.yml` | `workflow_run` dos pipelines e do `conferir_app.yml`; toda segunda | Abre issue de falha, de execução parcial ou de 45 dias sem commit |
-| `ci.yml` | pull request, push na `main` e `workflow_dispatch` | Lint e testes com um Postgres 17 de serviço, o mesmo do `compose.yaml`. Fica fora do `avisos.yml`: o check vermelho é o aviso |
+| `ci.yml` | pull request, push na `main` e `workflow_dispatch` | Lint e testes com o Postgres 17 do `compose.yaml`. Fica fora do `avisos.yml`: o check vermelho é o aviso |
 | `conferir_app.yml` | push na `main` que mexe no app, toda quarta e `workflow_dispatch` | Abre as 7 páginas do app publicado (§9.5) |
 
 - **Permissões mínimas:** `contents: read`; só o `avisos.yml` tem `issues: write` (e `actions: read`, para ver os passos da execução), e ele não faz checkout nem recebe secrets. Actions fixadas pelo SHA do commit, com a versão em comentário.
 - **Secrets:** só os pipelines os recebem (`SUPABASE_DB_URL` e `GROQ_API_KEY`), como variáveis de ambiente do job. Inputs também passam por `env`, nunca interpolados no script. O `ci.yml` e o `conferir_app.yml` não recebem secret nenhum.
 - **`concurrency: { group: pipeline, cancel-in-progress: false }`** nos dois pipelines: o segundo espera o primeiro. `timeout-minutes`: 20 no `bcb.yml` e 40 no `ibge.yml`. O `conferir_app.yml` não tem `concurrency`: uma execução cancelada abriria uma issue falsa. No `ci.yml` é por ref, e um push novo cancela a rodada anterior.
 - **Execução parcial (#120):** o pipeline grava `status=<sucesso|parcial>` em `$GITHUB_OUTPUT`; com `parcial` roda o passo **"Marcar execução parcial"**, e é esse nome que o `avisos.yml` procura (um teste confere que os dois arquivos dizem o mesmo). Toda `parcial` avisa, inclusive a primeira: esperar duas seguidas atrasaria o aviso do IBGE, que é semanal, em até duas semanas.
-- **Banco no CI:** sem banco, os testes de integração viram `skip` e o pytest sairia verde; por isso o `ci.yml` testa a conexão antes.
+- **Banco no CI:** sem banco, os testes de integração viram `skip` e o pytest sairia verde; por isso o `ci.yml` testa a conexão antes. A imagem vem do primeiro registro que responder entre ECR público, `mirror.gcr.io` e Docker Hub, porque eles limitam o download anônimo nos runners (#193).
 - **Conexão:** **pooler Supavisor em modo session (porta 5432, IPv4)**. A conexão direta do Supabase é só IPv6, que os runners do GitHub não têm.
 
 ### 9.5 Deploy no Streamlit Community Cloud (obrigatório)
