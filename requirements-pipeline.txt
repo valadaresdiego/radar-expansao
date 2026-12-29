@@ -10,7 +10,7 @@ psycopg==3.3.11
     # via -r requirements-pipeline.in
 psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via psycopg
-python-dotenv==1.2.4
+python-dotenv==1.2.5
     # via -r requirements-pipeline.in
 requests==2.34.2
     # via -r requirements-pipeline.in
