@@ -72,9 +72,9 @@ pluggy==1.7.0
     # via pytest
 protobuf==7.37.0
     # via streamlit
-psycopg==3.3.10
+psycopg==3.3.11
     # via -r requirements-pipeline.txt
-psycopg-binary==3.3.10 ; implementation_name != 'pypy'
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
     # via -r requirements-pipeline.txt
 psycopg-pool==3.3.4
     # via -r requirements.in
